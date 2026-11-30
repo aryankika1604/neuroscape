@@ -3,13 +3,20 @@
 // points would be unreadable and slow, so only what matters gets a label:
 // cluster names, the selection, its neighbours, the hovered item, and a few
 // items nearest the camera.
+//
+// An entry is { i } (a universe item) or { pos: [x, y, z], text }, with optional:
+//   cls      CSS class            color    text colour
+//   center   centre the text on the point instead of starting beside it
+//   size     text height in WORLD units: the label then grows and shrinks with distance
+//            like an object in the scene (clamped to minPx..maxPx on screen)
+//   opacity  0..1                 hide     skip this entry
 // Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { isImageKind } from './universe.js';
 
-const POOL = 112;
-const v = new THREE.Vector3();
+const POOL = 288;
+const v = new THREE.Vector3(), fwd = new THREE.Vector3();
 
 export class Labels {
   constructor(universe, camera, view, root) {
@@ -72,10 +79,13 @@ export class Labels {
 
     let n = 0;
     const placed = [];                             // screen positions of cluster names already shown
+    cam.getWorldDirection(fwd);
     for (const e of entries) {
       if (n >= POOL) break;
+      if (e.hide) continue;
       if (e.i !== undefined) v.fromArray(u.cur, e.i * 3); else v.fromArray(e.pos);
       const dist = v.distanceTo(cam.position);
+      const depth = (v.x - cam.position.x) * fwd.x + (v.y - cam.position.y) * fwd.y + (v.z - cam.position.z) * fwd.z;
       v.project(cam);                              // world -> normalised device coordinates
       if (v.z > 1 || v.z < -1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) continue;
       const x = (v.x * 0.5 + 0.5) * width;
@@ -97,8 +107,16 @@ export class Labels {
         slot.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, 0)`;
       } else {
         if (e.cls === 'near') opacity = Math.min(1, Math.max(0, (70 - dist) / 25));
+        else if (e.opacity !== undefined) opacity = e.opacity;
         slot.el.style.color = e.color ?? '';
-        slot.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        let tf = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        if (e.center) tf += ' translate(-50%, -50%)';
+        if (e.size) {
+          // world size -> CSS pixels at this depth, with the same projection scale the point shader uses
+          const px = (e.size * this.view.scale) / (Math.max(depth, 1e-3) * this.view.dpr);
+          tf += ` scale(${(Math.min(e.maxPx ?? 20, Math.max(e.minPx ?? 8, px)) / 16).toFixed(3)})`;
+        }
+        slot.el.style.transform = tf;
       }
       slot.el.style.opacity = opacity.toFixed(2);
       if (!slot.shown) { slot.el.style.display = ''; slot.shown = true; }

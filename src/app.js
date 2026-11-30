@@ -163,7 +163,7 @@ export class App {
         this.hover(this.picker.pick(lastMove.clientX, lastMove.clientY));
       });
     });
-    c.addEventListener('pointerleave', () => this.hover(-1));
+    c.addEventListener('pointerleave', () => { if (state.mode === 'llm') this.lab.hover(this.lab.kind === 'tower' ? null : -1); else this.hover(-1); });
     c.addEventListener('pointerup', (e) => {
       if (!down) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);

@@ -85,17 +85,24 @@ function applyDeepLink(app, tour, params) {
   }, delay);
 }
 
-// ?mode=llm&trace=capital&layer=24&token=4&attn=1&head=3&view=raw&paths=all&table=1&play=1
+// Tower (default):  ?mode=llm&trace=capital&floor=24&token=4&play=1      (layer= means the same as floor=)
+// Space view:       ?mode=llm&view=space&trace=capital&layer=24&token=4&attn=1&head=3&paths=all&table=1&play=1
+//                   (view=raw or view=centred also open the space view, in that projection)
 async function openLab(lab, params) {
+  const view = params.get('view');
+  if (view === 'space' || view === 'raw' || view === 'centred') lab.setKind('space');
   for (let tries = 0; tries < 100 && !lab.trace; tries++) await new Promise((r) => setTimeout(r, 50));
   if (params.get('trace') && params.get('trace') !== lab.exampleId) await lab.loadExample(params.get('trace'));
-  if (params.get('view')) lab.setView(params.get('view'));
-  if (params.get('paths')) lab.setTrajectories(params.get('paths'));
+  const floor = params.get('floor') ?? params.get('layer');
+  if (lab.kind === 'space') {
+    if (view === 'raw' || view === 'centred') lab.setView(view);
+    if (params.get('paths')) lab.setTrajectories(params.get('paths'));
+    if (params.has('attn')) lab.setAttention(true);
+    if (params.get('head')) lab.setHead(Number(params.get('head')) - 1);
+    if (params.has('table')) { lab.lensOpen = true; lab.renderLens(); lab.renderContext(); }
+  }
   if (params.get('token')) lab.select(Number(params.get('token')));
-  if (params.has('attn')) lab.setAttention(true);
-  if (params.get('head')) lab.setHead(Number(params.get('head')) - 1);
-  if (params.get('layer')) lab.setLayer(Number(params.get('layer')));
-  if (params.has('table')) { lab.lensOpen = true; lab.renderLens(); lab.renderContext(); }
+  if (floor !== null) lab.setLayer(Number(floor));
   if (params.has('play')) lab.play();
 }
 

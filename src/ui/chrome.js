@@ -37,7 +37,7 @@ export function initChrome(app, tour) {
       fusion: 'Click two stars to choose what to blend, then drag the slider or press Ride',
       layers: 'Drag the slider: the same words after each layer of the model',
       lens: 'Type two ideas to define an axis and the universe re-sorts along it',
-      llm: 'Click a token · ← → step layers · ↑ ↓ change attention head · these are real activations of the model',
+      llm: 'Scroll or ↑ ↓ to change floor · click a token · drag to orbit · pinch or Ctrl + scroll to zoom',
     }[m];
   });
   bus.on('layout', (l) => modes.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('active', b.dataset.layout === l)));
@@ -53,7 +53,8 @@ export function initChrome(app, tour) {
     $('btn-fly').classList.toggle('active', m === 'fly');
     if (m === 'fly') toast('Fly mode: W A S D to move, Q / E down and up, drag to look, Shift to boost.');
   };
-  $('btn-reset').addEventListener('click', () => { app.clearSelection(); app.rig.reset(); });
+  const resetView = () => { if (state.mode === 'llm') app.lab.resetView(); else { app.clearSelection(); app.rig.reset(); } };
+  $('btn-reset').addEventListener('click', resetView);
 
   // ---- model status
   const chip = $('model-chip');
@@ -121,7 +122,7 @@ export function initChrome(app, tour) {
     if (e.target.matches?.('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.key) {
       case 'f': case 'F': app.toggleFly(); break;
-      case 'r': case 'R': app.clearSelection(); app.rig.reset(); break;
+      case 'r': case 'R': resetView(); break;
       case 'h': case 'H': app.setHonesty(!state.honesty); break;
       case 'b': case 'B': app.toggleBloom(); toast(app.bloomOn ? 'Bloom on' : 'Bloom off', 1200); break;
       case '/': $('q').focus(); e.preventDefault(); break;

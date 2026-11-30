@@ -1,6 +1,13 @@
-// LLM Lab controller and UI. Shows real activations of a small causal language model:
-// token states layer by layer in one shared projection, trajectories, the same token in
-// different contexts, attention by layer and head, and the logit lens.
+// LLM Lab controller. Shows real activations of a small causal language model.
+//
+// The Lab has two views of the same trace:
+//   tower  (default) the model's structure as the scene: one floor per layer. Its
+//          controller is towerView.js and its scene tower.js.
+//   space  the earlier view, kept as it was: tokens placed by one shared 3D projection
+//          of their states, with trajectories, attention arcs and the logit-lens table.
+//          Its controller is the rest of this file and its scene tokenScene.js.
+// This class loads traces, talks to the optional local server, and hands frames, picking
+// and selection to whichever view is showing.
 //
 // Example traces are static files, so this works on a plain static host. If the optional
 // local server (pipeline/llm_server.py) is running, any typed sentences can be traced live.
@@ -14,6 +21,7 @@ import { Picker } from '../interact/picker.js';
 import { toast } from '../ui/chrome.js';
 import { parseTrace, showToken } from './trace.js';
 import { TokenScene, SENTENCE_COLORS } from './tokenScene.js';
+import { TowerView } from './towerView.js';
 
 const LLM_URL = new URL('llm/', DATA_URL);
 const API_URL = new URL('../../api/', import.meta.url);
@@ -26,6 +34,9 @@ export class Lab {
     this.picker = new Picker(this.scene.space, app.camera, app.view, app.canvas);
     this.picker.pixelTolerance = 7;
     this.picker.sphereRadius = (i) => this.scene.radiusOf(i);
+
+    this.kind = 'tower';            // which view is showing: tower | space
+    this.tower = new TowerView(this);
 
     this.active = false;
     this.index = null;
@@ -48,7 +59,7 @@ export class Lab {
     this.lensEl = document.getElementById('lenstable');
 
     window.addEventListener('keydown', (e) => {
-      if (!this.active || !this.trace || e.target.matches?.('input, textarea, select') || app.rig.mode === 'fly') return;
+      if (!this.active || this.kind !== 'space' || !this.trace || e.target.matches?.('input, textarea, select') || app.rig.mode === 'fly') return;
       if (e.key === 'ArrowRight') { this.stepLayer(1); e.preventDefault(); }
       else if (e.key === 'ArrowLeft') { this.stepLayer(-1); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { this.setHead(Math.min(this.trace.H - 1, this.scene.attention.head + 1)); e.preventDefault(); }
@@ -60,14 +71,12 @@ export class Lab {
 
   async enter() {
     this.active = true;
-    this.scene.group.visible = true;
     this.app.rig.autoRotate = false;
-    this.app.rig.travelToPose(new THREE.Vector3(0, 28, 185), new THREE.Vector3(0, -8, 0), 1.6);
-    this.renderContext();
+    this._showKind();
     try {
       if (!this.index) this.index = await (await fetch(new URL('index.json', LLM_URL))).json();
       if (!this.trace) await this.loadExample(this.index.examples[0].id);
-      else this._afterTraceChange();
+      else this.renderContext();
     } catch (err) {
       toast(`Could not load the LLM traces: ${err.message}`);
     }
@@ -77,12 +86,41 @@ export class Lab {
   exit() {
     this.active = false;
     this.playing = false;
+    this._hideAll();
+  }
+
+  _hideAll() {
     this.scene.group.visible = false;
+    this.tower.setVisible(false);
     this.app.labels.set('tags', []);
     this.lensEl.hidden = true;
     this.panel.hidden = true;
     this.side.hidden = true;
     this.app.canvas.classList.remove('pointing');
+  }
+
+  /** Bring up the view named by this.kind (the other one is hidden first). */
+  _showKind() {
+    this._hideAll();
+    if (this.kind === 'tower') { this.tower.setVisible(true); return; }
+    this.scene.group.visible = true;
+    this.app.rig.travelToPose(new THREE.Vector3(0, 28, 185), new THREE.Vector3(0, -8, 0), 1.6);
+    if (this.trace) this._afterTraceChange(); else this.renderContext();
+  }
+
+  /** Switch between the tower and the space view. The trace is kept. */
+  setKind(kind) {
+    if (kind !== 'tower' && kind !== 'space') return;
+    if (kind === this.kind) return;
+    this.kind = kind;
+    this.playing = false;
+    if (this.active) this._showKind();
+  }
+
+  /** Put the camera back where the current view starts. */
+  resetView() {
+    if (this.kind === 'tower') this.tower.overview();
+    else this.frame();
   }
 
   async probeServer() {
@@ -131,14 +169,18 @@ export class Lab {
   setTrace(trace) {
     this.trace = trace;
     this.scene.setTrace(trace);
+    this.tower.setTrace(trace);
     this.layer = this.layerTarget = 0;
     this.playing = false;
-    this._afterTraceChange();
+    if (this.kind === 'space') this._afterTraceChange();
     // start on the token the example is about (or the last token of the first sentence)
     const focus = trace.meta.focus;
     const pick = (focus && [...trace.tokens].reverse().find((t) => t.text === focus && t.sentence === 0))
       ?? trace.tokens.find((t) => t.sentence === 0 && t.last);
-    this.select(pick ? pick.index : -1);
+    // (the tower makes its own default selection: the last token of the first sentence)
+    this.scene.selected = pick ? pick.index : -1;
+    this._panelKey = '';
+    if (this.kind === 'space') this.renderLens();
   }
 
   _afterTraceChange() {
@@ -160,6 +202,7 @@ export class Lab {
   // ----------------------------------------------------------------- actions
 
   setLayer(l, animate = false) {
+    if (this.kind === 'tower') { this.tower.setFloor(l, { animate }); return; }
     const L = this.trace.L;
     this.layerTarget = Math.min(L, Math.max(0, l));
     if (!animate) this.layer = this.layerTarget;
@@ -169,6 +212,7 @@ export class Lab {
   stepLayer(d) { this.setLayer(Math.round(this.layerTarget) + d, true); }
 
   play(rate = 1.25) {
+    if (this.kind === 'tower') { this.tower.play(rate); return; }
     if (this.playing) { this.playing = false; return; }
     this.playRate = rate;                            // layers per second
     if (this.layerTarget >= this.trace.L - 1e-3) this.layer = this.layerTarget = 0;
@@ -182,6 +226,7 @@ export class Lab {
   setCentredCos(on) { this.centredCos = on; this._panelKey = ''; this.renderContext(); }
 
   select(i) {
+    if (this.kind === 'tower') { this.tower.select(i); return; }
     const now = performance.now();
     const again = i >= 0 && i === this.scene.selected && now - (this._selectedAt ?? 0) < 420;
     this._selectedAt = now;
@@ -207,17 +252,20 @@ export class Lab {
   }
 
   hover(i) {
+    if (this.kind === 'tower') { this.tower.hover(i); return; }
     this.scene.hovered = i;
     this.app.canvas.classList.toggle('pointing', i >= 0);
   }
 
-  pick(x, y) { return this.picker.pick(x, y); }
+  /** What is under the pointer: a token index in the space view, { token, layer } or null in the tower. */
+  pick(x, y) { return this.kind === 'tower' ? this.tower.pick(x, y) : this.picker.pick(x, y); }
 
   // ------------------------------------------------------------------- frame
 
   update(dt, time) {
     const tr = this.trace;
     if (!tr) return;
+    if (this.kind === 'tower') { this.tower.update(dt, time); return; }
     if (this.playing) {
       this.layerTarget = Math.min(tr.L, this.layerTarget + dt * (this.playRate ?? 1.25));
       if (this.layerTarget >= tr.L) this.playing = false;
@@ -248,6 +296,7 @@ export class Lab {
 
   renderContext() {
     if (!this.active) return;
+    if (this.kind === 'tower') { this.tower.render(); return; }
     const tr = this.trace, sc = this.scene;
     if (!tr) { this.el.classList.remove('wide'); this.el.innerHTML = '<div class="row muted">Loading model activations…</div>'; this.el.hidden = false; return; }
     const ex = this.index?.examples ?? [];
@@ -275,6 +324,7 @@ export class Lab {
         <span class="seg" title="Trajectories through the layers">${seg('traj', 'selected', sc.trajMode, 'Path: selected')}${seg('traj', 'all', sc.trajMode, 'all')}</span>
         <span class="seg">${seg('lens', 'toggle', this.lensOpen ? 'toggle' : '', 'Logit-lens table')}</span>
         <span class="seg"><button id="lab-frame" title="Fit every token in view. Double-click a token to zoom to its sentence.">Fit view</button></span>
+        <span class="seg"><button id="lab-tower" title="Back to the tower: one floor per layer">Tower view</button></span>
       </div>
       <h3>Attention</h3>
       <div class="opts">
@@ -304,6 +354,7 @@ export class Lab {
     $('#lab-layer').addEventListener('input', (e) => this.setLayer(Number(e.target.value)));
     $('#lab-play').addEventListener('click', () => this.play());
     $('#lab-frame').addEventListener('click', () => this.frame());
+    $('#lab-tower').addEventListener('click', () => this.setKind('tower'));
     this.side.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => this.setView(b.dataset.view)));
     this.side.querySelectorAll('[data-traj]').forEach((b) => b.addEventListener('click', () => this.setTrajectories(b.dataset.traj)));
     this.side.querySelectorAll('[data-attn]').forEach((b) => b.addEventListener('click', () => this.setAttention(b.dataset.attn === 'on')));

@@ -1,4 +1,4 @@
-// Browser test for NeuroScape, driven with real mouse and keyboard events in headless Chrome.
+// Browser test for the LLM Lab's Space view, driven with real mouse and keyboard events in headless Chrome.
 //   1. cd pipeline && uv run python llm_server.py          (serves the site on port 8000)
 //   2. cd tools/tests && npm install && node e2e_lab.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
@@ -31,6 +31,9 @@ await sleep(2000);
 // ---- enter through the real button
 await page.click('[data-mode=llm]');
 await page.waitForFunction(() => neuroscape.lab.trace, { timeout: 20000 });
+await sleep(1200);
+// This file tests the Space view (the earlier projection view); the tower has its own file, e2e_tower.mjs.
+await page.click('#tw-space');
 await sleep(2200);
 const entered = await ev(() => ({
   active: neuroscape.lab.active, n: neuroscape.lab.trace.N, L: neuroscape.lab.trace.L, H: neuroscape.lab.trace.H,

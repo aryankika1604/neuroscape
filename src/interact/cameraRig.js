@@ -115,8 +115,8 @@ export class CameraRig {
     return this.travelToPose(HOME.position, HOME.target);
   }
 
-  /** Travel to an explicit camera position looking at `target`. */
-  travelToPose(position, target, duration = 2.0) {
+  /** Travel to an explicit camera position looking at `target`. `kick` is the mid-flight widening of the field of view, in degrees. */
+  travelToPose(position, target, duration = 2.0, kick = 8) {
     const cam = this.camera;
     const from = cam.position.clone();
     const to = position.clone();
@@ -126,7 +126,7 @@ export class CameraRig {
     return new Promise((resolve) => {
       this.travel?.resolve();
       this.controls.enabled = false;
-      this.travel = { from, mid, to, q0, q1, target: target.clone(), t: 0, dur: duration, resolve, kick: 8 };
+      this.travel = { from, mid, to, q0, q1, target: target.clone(), t: 0, dur: duration, resolve, kick };
     });
   }
 
