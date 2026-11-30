@@ -34,3 +34,17 @@ Every number below comes from running the real model; none is made up.
 - Clicking a ball tells the program exactly which word and which floor you clicked. We tested this from far away and from close up.
 - At this stage all balls and lines look the same on purpose. The real measurements are added in the next phase.
 - The earlier view is still there under "Space view".
+
+## Phase 3 – Real measurements on the tower
+
+- Now the tower shows what the model actually did. Each thing you see stands for exactly one measurement.
+- **Glow and line thickness** = how much that word changed since the floor below. A bright ball on a thick line means a big change. A dim ball on a thin line means it barely moved. The legend prints the scale (0° to about 91°).
+- You can see at a glance that the first floor changes everything a lot, and that the first word of the sentence goes dim and stays dim from floor 4 up.
+- **Arcs** on the current floor show which earlier words the selected word is looking at. A thicker arc means a bigger share of its attention. A pulse runs from the word being looked at to the word doing the looking.
+- By default the arcs are the **average of the model's 16 attention heads**, and the legend says so. You can pick one head from the menu or with the [ and ] keys.
+- Honest result: on most floors the fattest arc goes to the first word. That is what this model does, so we show it.
+- Floor 0 is just the typed words, so there are no arcs there. One line says so.
+- **Labels** next to the last word show the model's best guess for the next word, with its probability, on every floor. A faint label means the model is unsure. The label on the top floor is boxed: that one is the model's real answer.
+- Clicking a ball opens a small drawer: the top 5 guesses, the words it looks at most, and how alike it is to the same word in the other sentences.
+- Selecting a word draws a white ring around it. We never make it brighter, because brightness already means "how much it changed".
+- Two cautions we keep on screen as one line each: guesses are rough on early floors, and attention shows where a word looks, not why the model answers as it does.

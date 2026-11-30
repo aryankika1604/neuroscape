@@ -222,3 +222,15 @@ kbd { background: #1b2940; border: 1px solid #34435e; border-radius: 5px; paddin
 #context .row.tower .title { min-width: 104px; text-align: center; font-variant-numeric: tabular-nums; }
 #context select { max-width: 250px; }
 @media (max-width: 900px) { #ruler { left: 4px; } #ruler button { width: 26px; } #context .row.tower { flex-wrap: wrap; } }
+#labels div.twr-guess { font: 600 16px ui-monospace, "SF Mono", Menlo, monospace; padding: 0; margin: -0.6em 0 0; transform-origin: 0 50%; color: var(--purple); }
+#labels div.twr-guess.out { color: #fff; background: rgba(120, 229, 215, .2); border: 1.5px solid var(--cyan); border-radius: 6px; padding: 1px 7px; margin-top: -0.75em; }
+#twlegend { position: fixed; left: 62px; bottom: 186px; width: 336px; display: flex; flex-direction: column; gap: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 11.5px; color: var(--muted); backdrop-filter: blur(10px); z-index: 4; }
+#twlegend .row { display: flex; align-items: center; gap: 9px; line-height: 1.25; cursor: help; }
+#twlegend .row.dim { color: #7f8ea8; font-size: 11.5px; }
+#twlegend .sw { flex: none; width: 34px; height: 10px; border-radius: 5px; }
+#twlegend .sw.glow { background: linear-gradient(90deg, #1b4a47, var(--cyan) 70%, #eafffb); height: 3px; clip-path: polygon(0 35%, 100% 0, 100% 100%, 0 65%); height: 10px; }
+#twlegend .sw.arc { height: 0; border-top: 3px solid #ffb840; border-radius: 0; }
+#twlegend .sw.guess { height: auto; font: 600 12px ui-monospace, monospace; color: var(--purple); text-align: center; }
+#panel .note { color: #7f8ea8; font-size: 11.5px; margin: 3px 0 2px 6px; }
+@media (max-width: 900px) { #twlegend { display: none; } }
+#context:has(.row.tower) { width: auto; max-width: calc(100vw - 32px); }

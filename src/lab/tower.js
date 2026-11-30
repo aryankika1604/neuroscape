@@ -5,7 +5,13 @@
 //   y  the layer ("floor"): 0 at the bottom is the input, L at the top is the output
 //   z  which sentence the token belongs to (one tower per sentence)
 //
-// Everything measured is drawn on top of that frame (see the legend in towerView.js).
+// Everything measured is drawn on top of that frame, one visual channel per quantity:
+//   glow of a sphere, and thickness + brightness of the column below it
+//        how far the token's state turned since the floor below (0 .. trace.turnScale degrees)
+//   arcs on the current floor, into the selected token
+//        thickness = share of that token's attention (one head, or the mean of all heads);
+//        the pulse travels from the token looked at to the token looking
+// Selection and hover are rings, so that brightness never means anything but data.
 //
 // Reuses TubeBatch for all generated tubes and the Picker for ray casting; the floor,
 // sphere, column and ring shaders are in shaders/tower.glsl.js.
@@ -13,7 +19,7 @@
 // Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
-import { TubeBatch } from '../scene/tube.js';
+import { TubeBatch, sampleBezier } from '../scene/tube.js';
 import {
   floorVertex, floorFragment, tokenVertex, tokenFragment, columnVertex, columnFragment, ringVertex, ringFragment,
 } from '../shaders/tower.glsl.js';
@@ -28,10 +34,16 @@ const CHAR = 1.5;                     // width given to one character of a token
 const MIN_CHARS = 2;                  // a one-letter token still gets room for its sphere
 const WORD_GAP = 2.4;                 // space between two words; pieces of one word get none
 const MARGIN = 4;                     // floor overhang beyond the first and last token
-const COLUMN = 0.07;                  // radius of a column that carries no data
+const COLUMN = 0.06;                  // radius of a column whose token did not change at all
+const COLUMN_GAIN = 0.3;              // extra radius of a column whose token turned by the full scale
+const ARC_SEG = 24;
+const ARC_GAIN = 0.5;                 // arc radius per unit of attention weight (1 = all of it)
+export const ARC_MIN = 0.02;          // attention shares below this are not drawn
+
+const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1.0, 0.72, 0.25);
 
 const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), s3 = new THREE.Vector3();
-const a = new THREE.Vector3(), b = new THREE.Vector3();
+const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
 const col = new THREE.Color();
 
 export class TowerScene {
@@ -46,6 +58,9 @@ export class TowerScene {
     this.focus = 0;                 // 0 = overview, 1 = parked at a floor (fades far floors)
     this.selected = -1;             // token index
     this.hovered = null;            // { token, layer } under the pointer
+    this.head = -1;                 // attention head drawn as arcs; -1 = mean of all heads
+    this.arcList = [];              // what the arcs currently show: [{ from, to, w, self }]
+    this._arcKey = '';
 
     // The same shape the universe exposes, so the existing Picker can be reused unchanged:
     // one entry per visible sphere, mapped back to (token, layer) by the two arrays below.
@@ -61,11 +76,11 @@ export class TowerScene {
     });
     this.tokenMaterial = new THREE.ShaderMaterial({
       vertexShader: tokenVertex, fragmentShader: tokenFragment,
-      uniforms: { uLightDir: { value: this.lightDir }, uAmbient: { value: 0.55 }, uGlowGain: { value: 1.5 }, uDim: { value: 1 } },
+      uniforms: { uLightDir: { value: this.lightDir }, uAmbient: { value: 0.55 }, uGlowGain: { value: 0.8 }, uDim: { value: 1 } },
     });
     this.columnMaterial = new THREE.ShaderMaterial({
       vertexShader: columnVertex, fragmentShader: columnFragment,
-      uniforms: { uBase: { value: 0.16 }, uGain: { value: 1.5 }, uDim: { value: 1 } },
+      uniforms: { uBase: { value: 0.1 }, uGain: { value: 0.62 }, uDim: { value: 1 } },
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
     });
 
@@ -83,6 +98,14 @@ export class TowerScene {
     this.selRing = ring(0.72, 0.86, 0.95);       // selection is a ring, never extra brightness:
     this.hoverRing = ring(0.74, 0.8, 0.6);       // brightness is reserved for data
     this.group.add(this.selRing, this.hoverRing);
+
+    // attention arcs: generated tubes with the flow shader; the pulse runs from source to target
+    this.arcs = new TubeBatch(32, ARC_SEG, 6);
+    this.arcs.material.uniforms.uPulses.value = 1.5;
+    this.arcs.material.uniforms.uSpeed.value = 0.5;
+    this.arcs.material.uniforms.uOpacity.value = 0.5;
+    this.arcs.mesh.renderOrder = 4;
+    this.group.add(this.arcs.mesh);
 
     this.floors = null;
     this.spheres = null;
@@ -144,6 +167,7 @@ export class TowerScene {
 
     this.selected = -1;
     this.hovered = null;
+    this.head = -1;
     this.setTowers([0]);
   }
 
@@ -230,17 +254,64 @@ export class TowerScene {
     this.spheres.geometry.attributes.aGlow.needsUpdate = true;
     this.columns.commit(nc);
     this.space.count = ns;
+    this._arcKey = '';
   }
 
+  /**
+   * How far token i turned on its way up to `layer`, as a share of the trace's one scale
+   * (0 = not at all, 1 = the full scale). Floor 0 is the input: nothing is below it.
+   * The first token of a sentence can exceed the scale it was left out of; it is then drawn at 1.
+   */
+  changeShare(i, layer) { return layer < 1 ? 0 : Math.min(1, this.trace.turn(layer, i) / this.trace.turnScale); }
+
   /** Emitted light of token i's sphere on a floor, 0..1. */
-  _glow() { return 0; }
+  _glow(i, layer) { return this.changeShare(i, layer); }
 
   /** Radius and brightness (0..1) of the column that reaches token i on floor `layer`. */
-  _column() { return { radius: COLUMN, strength: 0 }; }
+  _column(i, layer) {
+    const g = this.changeShare(i, layer);
+    return { radius: COLUMN + COLUMN_GAIN * g, strength: g };
+  }
+
+  // -------------------------------------------------------------- attention
+
+  /**
+   * Arcs on a floor: one from every token the selected token attends to (weight at least
+   * ARC_MIN), including a small loop for the share it keeps on itself.
+   */
+  _rebuildArcs(layer) {
+    const tr = this.trace, sel = this.selected;
+    this.arcList = [];
+    const row = sel >= 0 && this.shown(sel) ? tr.attentionRow(sel, layer, this.head) : null;
+    if (!row) { this.arcs.commit(0); return; }
+    const pts = new Float32Array((ARC_SEG + 1) * 3);
+    this.position(sel, layer, b);
+    let n = 0;
+    for (const { i, w } of row.filter((r) => r.w >= ARC_MIN).sort((x, y) => y.w - x.w).slice(0, this.arcs.maxTubes)) {
+      const self = i === sel;
+      if (self) {
+        // the share a token keeps on itself: a short loop over its own sphere
+        a.copy(b).x -= 0.9;
+        c.copy(b).x += 0.9;
+        sampleBezier(a, s3.copy(b).setY(b.y + 4.4), c, ARC_SEG, pts);
+      } else {
+        this.position(i, layer, a);
+        const len = a.distanceTo(b);
+        c.addVectors(a, b).multiplyScalar(0.5);
+        c.y += Math.min(4.6, 1.5 + 0.2 * len);                 // stays below the floor above
+        sampleBezier(a, c, b, ARC_SEG, pts);
+      }
+      // thickness is linear in the weight; brightness is the same for every arc
+      this.arcs.write(n, pts, Math.max(0.03, ARC_GAIN * w), WHITE, GOLD, 1, n * 0.17);
+      this.arcList.push({ from: i, to: sel, w, self, points: pts.slice() });
+      n++;
+    }
+    this.arcs.commit(n);
+  }
 
   // ------------------------------------------------------------------- frame
 
-  update() {
+  update(dt, time) {
     const tr = this.trace;
     if (!tr) return;
     this.floorMaterial.uniforms.uCurrent.value = this.floor;
@@ -250,6 +321,9 @@ export class TowerScene {
     this.lightDir.set(-0.35, 0.55, 1).applyQuaternion(this.camera.quaternion).normalize();
 
     const whole = Math.round(this.floor);
+    const arcKey = `${whole}|${this.selected}|${this.head}`;
+    if (arcKey !== this._arcKey) { this._arcKey = arcKey; this._rebuildArcs(whole); }
+    this.arcs.material.uniforms.uTime.value = time;
     this._ring(this.selRing, this.selected >= 0 && this.shown(this.selected) ? { token: this.selected, layer: whole } : null);
     const h = this.hovered;
     this._ring(this.hoverRing, h && !(h.token === this.selected && h.layer === whole) ? h : null);

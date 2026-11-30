@@ -127,6 +127,33 @@ export class Trace {
     }
     return { T, data: out };
   }
+
+  /**
+   * Where token i looks at transformer layer `layer`: [{ i, w }] over the tokens of its own
+   * sentence up to and including itself (a token cannot look ahead). head = -1 is the mean
+   * of all heads. Returns null for layer 0.
+   */
+  attentionRow(i, layer, head = -1) {
+    const tok = this.tokens[i];
+    const A = this.attention(tok.sentence, layer, head);
+    if (!A) return null;
+    const start = this.sentence(tok.sentence).start, row = [];
+    for (let j = 0; j <= tok.pos; j++) row.push({ i: start + j, w: A.data[tok.pos * A.T + j] });
+    return row;
+  }
+
+  /** Attention head (0-based) that puts the most weight on `from` when token i looks at layer `layer`. */
+  strongestHead(i, from, layer) {
+    const tok = this.tokens[i], src = this.tokens[from];
+    if (layer < 1 || layer > this.L || src.sentence !== tok.sentence) return -1;
+    const a = this.arrays[`attn${tok.sentence}`], T = this.sentence(tok.sentence).tokens.length;
+    let best = -1, bestW = -1;
+    for (let h = 0; h < this.H; h++) {
+      const w = a[((layer - 1) * this.H + h) * T * T + tok.pos * T + src.pos];
+      if (w > bestW) { bestW = w; best = h; }
+    }
+    return best;
+  }
 }
 
 /** True when a token continues the word before it (no leading space, not the first token). */

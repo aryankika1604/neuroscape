@@ -152,6 +152,108 @@ await ev(() => { neuroscape.lab.tower.playRate = 14; }); await sleep(3000);
 const top = await ev(() => ({ playing: neuroscape.lab.tower.playing, floor: neuroscape.lab.tower.floor, now: document.querySelector('#ruler .now')?.dataset.f }));
 check('the ride ends on the top floor', !top.playing && top.floor === 28 && top.now === '28', top);
 
+// ------------------------------------------------------------ real encodings
+await page.click('#tw-whole'); await sleep(1500);
+const glowBefore = await ev(() => Array.from(neuroscape.lab.tower.scene.sphereGlow.slice(0, neuroscape.lab.tower.scene.spheres.count)));
+await ev(() => neuroscape.lab.tower.setFloor(9, { animate: false })); await sleep(700);
+const enc = await ev(() => {
+  const t = neuroscape.lab.tower, sc = t.scene, tr = t.trace, T = tr.sentence(0).tokens.length, L = tr.L;
+  // glow and column: token p of the first tower on floor l is sphere p * (L + 1) + l and column p * L + (l - 1)
+  let glowErr = 0, colErr = 0, glow0 = 0, radii = [];
+  const vpt = sc.columns.vertsPerTube, P = sc.columns.position, v = sc.position(0, 0).clone();
+  for (let p = 0; p < T; p++) for (let l = 0; l <= L; l++) {
+    const share = l === 0 ? 0 : Math.min(1, tr.turn(l, p) / tr.turnScale);
+    glowErr = Math.max(glowErr, Math.abs(sc.sphereGlow[p * (L + 1) + l] - share));
+    if (l === 0) { glow0 += sc.sphereGlow[p * (L + 1)]; continue; }
+    const n = p * L + (l - 1), below = sc.position(p, l - 1);
+    const r = v.set(P[n * vpt * 3], P[n * vpt * 3 + 1], P[n * vpt * 3 + 2]).distanceTo(below);     // first vertex of the tube's first ring
+    colErr = Math.max(colErr, Math.abs(r - (0.06 + 0.3 * share)));
+    if (p === 3) radii.push([+tr.turn(l, p).toFixed(1), +r.toFixed(3)]);
+  }
+  radii.sort((a, b) => a[0] - b[0]);
+  // arcs on floor 9 into the selected (last) token
+  const sel = sc.selected, row = tr.attentionRow(sel, 9, -1), want = row.filter((r) => r.w >= 0.02);
+  const apt = sc.arcs.vertsPerTube, A = sc.arcs.position;
+  let arcErr = 0, endErr = 0;
+  sc.arcList.forEach((arc, k) => {
+    const w = row.find((r) => r.i === arc.from).w;
+    arcErr = Math.max(arcErr, Math.abs(arc.w - w));
+    const r = v.set(A[k * apt * 3], A[k * apt * 3 + 1], A[k * apt * 3 + 2]).distanceTo(v.clone().fromArray(arc.points, 0));
+    arcErr = Math.max(arcErr, Math.abs(r - Math.max(0.03, 0.5 * w)));
+    if (!arc.self) {     // the tube starts at the token looked at and ends at the token looking
+      endErr = Math.max(endErr, sc.position(arc.from, 9).distanceTo(v.clone().fromArray(arc.points, 0)), sc.position(sel, 9).distanceTo(v.clone().fromArray(arc.points, arc.points.length - 3)));
+    }
+  });
+  return { glowErr, colErr, glow0, monotone: radii.every((r, k) => k === 0 || r[1] >= radii[k - 1][1] - 1e-6), thin: radii[0], thick: radii[radii.length - 1],
+    arcs: sc.arcs.count, want: want.length, rowSum: row.reduce((s, r) => s + r.w, 0), arcErr, endErr, self: sc.arcList.filter((a) => a.self).length, selfW: row[row.length - 1].w,
+    first: row[0].w, speed: sc.arcs.material.uniforms.uSpeed.value, legend: document.getElementById('twlegend').textContent.replace(/\s+/g, ' ').trim(),
+    ring: sc.selRing.visible && sc.selRing.position.distanceTo(sc.position(sel, 9)) < 1e-6 };
+});
+check('glow of every sphere = how far the token turned, on the one scale', enc.glowErr < 1e-6 && enc.glow0 === 0, enc);
+check('column thickness = the same change (thin when still, thick when it turned)', enc.colErr < 1e-4 && enc.monotone && enc.thick[1] > enc.thin[1] * 2, enc);
+check('arcs: one per attended token, thickness = attention share, running into the selected token', enc.arcs === enc.want && enc.arcs >= 2 && enc.arcErr < 1e-4 && enc.endErr < 1e-4 && Math.abs(enc.rowSum - 1) < 0.03 && enc.self === (enc.selfW >= 0.02 ? 1 : 0) && enc.speed > 0, enc);
+check('the legend gives the scale and says the arcs are an average', /0°–9\d°/.test(enc.legend) && enc.legend.includes('average of 16 heads') && enc.legend.includes('First word: not used to set the scale'), enc.legend);
+const glowAfter = await ev(() => { const t = neuroscape.lab.tower; t.select(2); return Array.from(t.scene.sphereGlow.slice(0, t.scene.spheres.count)); });
+check('selecting a token changes no brightness: selection is a ring', enc.ring && glowBefore.length === glowAfter.length && glowBefore.every((g, k) => g === glowAfter[k]));
+
+// floor 0 has no attention, and says so
+await ev(() => { neuroscape.lab.tower.select(neuroscape.lab.trace.lastOf(0)); neuroscape.lab.tower.setFloor(0); }); await sleep(1100);
+const zero = await ev(() => ({ arcs: neuroscape.lab.tower.scene.arcs.count, legend: document.getElementById('twl-arc').textContent }));
+check('floor 0: no arcs, and one line says why', zero.arcs === 0 && zero.legend === 'Floor 0 is the input: no attention yet', zero);
+
+// one head instead of the average: floor 4, head 11 of the repeat example
+await ev(() => neuroscape.lab.loadExample('repeat')); await sleep(900);
+await ev(() => neuroscape.lab.tower.setFloor(4, { animate: false })); await sleep(500);
+await page.select('#tw-head', '10'); await sleep(300);
+const head = await ev(() => { const sc = neuroscape.lab.tower.scene, tr = neuroscape.lab.trace, top = sc.arcList[0];
+  return { head: sc.head, from: tr.tokens[top.from].text, pos: tr.tokens[top.from].pos, w: top.w, to: tr.tokens[top.to].text, legend: document.getElementById('twl-arc').textContent }; });
+check('one head can be picked: floor 4 head 11 looks from the last "blue" back to "green"', head.head === 10 && head.from === ' green' && head.pos === 6 && head.w > 0.65 && head.to === ' blue' && head.legend.includes('head 11'), head);
+await page.focus('#scene'); await page.keyboard.press('['); await sleep(150);
+check('[ and ] step through the heads', await ev(() => neuroscape.lab.tower.scene.head === 9 && document.getElementById('tw-head').value === '9'));
+await page.screenshot({ path: `${shots}e2e-tower-attention.png` });
+
+// the guess beside every floor
+await ev(() => neuroscape.lab.loadExample('capital')); await sleep(900);
+const guess = await ev(() => {
+  const t = neuroscape.lab.tower, tr = t.trace, g = t.guesses, last = tr.lastOf(0);
+  let opErr = 0, textErr = 0;
+  for (const e of g) {
+    const top = tr.lens(e.layer, last)[0];
+    if (e.layer < tr.L) opErr = Math.max(opErr, Math.abs(e.opacity - (0.22 + 0.78 * top.p)));
+    if (!e.text.endsWith(` ${Math.round(top.p * 100)}%`)) textErr++;
+  }
+  const low = g.filter((e) => e.p < 0.3 && e.layer < tr.L), high = g.filter((e) => e.p > 0.8 && e.layer < tr.L);
+  const out = [...document.querySelectorAll('#labels div.twr-guess.out')].filter((e) => e.style.display !== 'none');
+  return { n: g.length, opErr, textErr, top: g[g.length - 1].text, topCls: g[g.length - 1].cls, topOpacity: g[g.length - 1].opacity, f19: g[19].text,
+    faint: Math.max(...low.map((e) => e.opacity)), strong: Math.min(...high.map((e) => e.opacity)), dom: out.map((e) => e.textContent),
+    shown: [...document.querySelectorAll('#labels div.twr-guess')].filter((e) => e.style.display !== 'none').length };
+});
+check('a next-word guess with its probability beside every floor; faint when unsure', guess.n === 29 && guess.opErr < 1e-9 && guess.textErr === 0 && guess.faint < 0.46 && guess.strong > 0.84 && guess.f19.startsWith('____'), guess);
+check('the top floor shows the real output, set apart: Tokyo 47%', guess.top === 'Tokyo 47%' && guess.topCls === 'twr-guess out' && guess.topOpacity === 1 && guess.dom.join() === 'Tokyo 47%', guess);
+await page.screenshot({ path: `${shots}e2e-tower-guesses.png` });
+
+// the drawer
+await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
+check('no drawer until a token is clicked', await ev(() => document.getElementById('panel').hidden));
+await ev(() => neuroscape.lab.tower.setFloor(9, { animate: false })); await sleep(700);
+const bankAt = await screenOf(7, 9);
+await page.mouse.click(bankAt.x, bankAt.y); await sleep(400);
+const drawer = await ev(() => { const p = document.getElementById('panel'), tr = neuroscape.lab.trace;
+  return { open: !p.hidden, title: p.querySelector('h2')?.textContent, where: p.querySelector('.cat')?.textContent, heads: [...p.querySelectorAll('h3')].map((h) => h.textContent),
+    guesses: p.querySelectorAll('.nb.static').length, looks: p.querySelectorAll('.nb[data-i]').length, twins: [...p.querySelectorAll('.twin .s')].map((e) => e.textContent),
+    expect: [tr.cos(9, 7, 14).toFixed(2), tr.cos(9, 7, 21).toFixed(2)], paragraphs: p.querySelectorAll('p').length, notes: [...p.querySelectorAll('.note')].map((n) => n.textContent),
+    turned: tr.turn(9, 7).toFixed(0) }; });
+check('clicking a token opens a drawer: 5 guesses, top attention sources, the same word elsewhere', drawer.open && drawer.title === 'bank' && drawer.where.includes('floor 9') && drawer.where.includes(`turned ${drawer.turned}°`)
+  && drawer.guesses === 5 && drawer.looks >= 2 && drawer.looks <= 4 && drawer.twins.join() === drawer.expect.join() && drawer.heads.join('|').includes('average of 16 heads'), drawer);
+check('the drawer has no paragraphs, only one-line notes', drawer.paragraphs === 0 && drawer.notes.join('|') === 'Rough on early floors|Where it looks, not why', drawer.notes);
+await page.screenshot({ path: `${shots}e2e-tower-drawer.png` });
+await page.keyboard.press('Escape'); await sleep(200);
+check('Esc closes the drawer and keeps the selection', await ev(() => document.getElementById('panel').hidden && neuroscape.lab.tower.scene.selected === 7));
+const noTwin = await screenOf(3, 9);
+await page.mouse.click(noTwin.x, noTwin.y); await sleep(300);
+check('a word that is in no other sentence gets no "same word" section', await ev(() => !document.getElementById('panel').hidden && document.querySelectorAll('#panel .twin').length === 0 && document.querySelector('#panel h2').textContent === 'sat'));
+await page.keyboard.press('Escape');
+
 // ------------------------------------------------------------ the old view stays reachable
 await page.click('#tw-space'); await sleep(2200);
 const space = await ev(() => ({ kind: neuroscape.lab.kind, tower: neuroscape.lab.tower.scene.group.visible, tokens: neuroscape.lab.scene.group.visible, side: !document.getElementById('labside').hidden, ruler: document.getElementById('ruler').hidden,
