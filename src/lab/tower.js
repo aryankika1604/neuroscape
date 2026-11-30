@@ -11,6 +11,9 @@
 //   arcs on the current floor, into the selected token
 //        thickness = share of that token's attention (one head, or the mean of all heads);
 //        the pulse travels from the token looked at to the token looking
+//   bridges between towers, joining the same token in two sentences on every floor
+//        thickness and brightness = cosine similarity of the two states in the full
+//        hidden dimension (0 = unrelated, 1 = identical)
 // Selection and hover are rings, so that brightness never means anything but data.
 //
 // Reuses TubeBatch for all generated tubes and the Picker for ray casting; the floor,
@@ -40,7 +43,10 @@ const ARC_SEG = 24;
 const ARC_GAIN = 0.5;                 // arc radius per unit of attention weight (1 = all of it)
 export const ARC_MIN = 0.02;          // attention shares below this are not drawn
 
-const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1.0, 0.72, 0.25);
+const BRIDGE_SEG = 8;
+export const BRIDGE_GAIN = 0.5;       // bridge radius when the two states are identical (cosine 1)
+
+const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1.0, 0.72, 0.25), PALE = new THREE.Color(0.86, 0.92, 1.0);
 
 const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), s3 = new THREE.Vector3();
 const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
@@ -61,6 +67,9 @@ export class TowerScene {
     this.head = -1;                 // attention head drawn as arcs; -1 = mean of all heads
     this.arcList = [];              // what the arcs currently show: [{ from, to, w, self }]
     this._arcKey = '';
+    this.bridges = null;            // TubeBatch, sized for the pairs that are shown
+    this.bridgeList = [];           // [{ a, b, layer, cos }]
+    this._bridgeKey = '';
 
     // The same shape the universe exposes, so the existing Picker can be reused unchanged:
     // one entry per visible sphere, mapped back to (token, layer) by the two arrays below.
@@ -69,18 +78,27 @@ export class TowerScene {
     this.pickLayer = new Int32Array(0);
 
     this.lightDir = new THREE.Vector3(0.3, 0.7, 0.6);
+    // (height, half-range) outside which nothing is drawn; shared by every tower material
+    this.cut = { value: new THREE.Vector2(0, 1e6) };
+    this.slab = Infinity;           // floors drawn either side of the current one (Infinity = all)
     this.floorMaterial = new THREE.ShaderMaterial({
       vertexShader: floorVertex, fragmentShader: floorFragment,
-      uniforms: { uCurrent: { value: 0 }, uFocus: { value: 0 }, uCell: { value: 2 }, uOpacity: { value: 1 } },
+      uniforms: { uCurrent: { value: 0 }, uFocus: { value: 0 }, uCell: { value: 2 }, uOpacity: { value: 1 }, uCut: this.cut },
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
     this.tokenMaterial = new THREE.ShaderMaterial({
       vertexShader: tokenVertex, fragmentShader: tokenFragment,
-      uniforms: { uLightDir: { value: this.lightDir }, uAmbient: { value: 0.55 }, uGlowGain: { value: 0.8 }, uDim: { value: 1 } },
+      uniforms: { uLightDir: { value: this.lightDir }, uAmbient: { value: 0.55 }, uGlowGain: { value: 0.8 }, uDim: { value: 1 }, uCut: this.cut },
     });
     this.columnMaterial = new THREE.ShaderMaterial({
       vertexShader: columnVertex, fragmentShader: columnFragment,
-      uniforms: { uBase: { value: 0.1 }, uGain: { value: 0.62 }, uDim: { value: 1 } },
+      uniforms: { uBase: { value: 0.1 }, uGain: { value: 0.62 }, uDim: { value: 1 }, uCut: this.cut },
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+    });
+
+    this.bridgeMaterial = new THREE.ShaderMaterial({
+      vertexShader: columnVertex, fragmentShader: columnFragment,
+      uniforms: { uBase: { value: 0 }, uGain: { value: 0.26 }, uDim: { value: 1 }, uCut: this.cut },
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
     });
 
@@ -172,12 +190,13 @@ export class TowerScene {
   }
 
   _dispose() {
-    for (const o of [this.floors, this.spheres, this.columns?.mesh]) {
+    for (const o of [this.floors, this.spheres, this.columns?.mesh, this.bridges?.mesh]) {
       if (!o) continue;
       this.group.remove(o);
       o.geometry.dispose();
     }
-    this.floors = this.spheres = this.columns = null;
+    this.floors = this.spheres = this.columns = this.bridges = null;
+    this.bridgeList = [];
   }
 
   /** Choose which sentences are drawn. Each gets its own tower; they never share space. */
@@ -208,7 +227,7 @@ export class TowerScene {
     const tr = this.trace, L = tr.L;
     this.span = Math.max(...this.towers.map((k) => this.width[k]));
     this.x0 = -this.span / 2;                                  // towers share their left edge
-    this.gap = this.span + 16;                                 // distance between two towers
+    this.gap = this.span * 0.6 + 12;                           // distance between two towers
     this.towerZ = [];
     this.towers.forEach((k, j) => { this.towerZ[k] = ((this.towers.length - 1) / 2 - j) * this.gap; });
 
@@ -255,6 +274,8 @@ export class TowerScene {
     this.columns.commit(nc);
     this.space.count = ns;
     this._arcKey = '';
+    this._bridgeKey = '';
+    this._pickKey = '';
   }
 
   /**
@@ -271,6 +292,55 @@ export class TowerScene {
   _column(i, layer) {
     const g = this.changeShare(i, layer);
     return { radius: COLUMN + COLUMN_GAIN * g, strength: g };
+  }
+
+  // ---------------------------------------------------------------- bridges
+
+  /**
+   * Pairs of tokens to join: the same token id in two different towers that are both shown.
+   * If the selected token has such a twin, only its word is joined (so one comparison can be
+   * read clearly); otherwise every shared word is.
+   */
+  bridgePairs() {
+    const tr = this.trace, shown = tr.tokens.filter((t) => this.shown(t.index));
+    const all = [];
+    for (let x = 0; x < shown.length; x++) for (let y = x + 1; y < shown.length; y++) {
+      if (shown[x].id === shown[y].id && shown[x].sentence !== shown[y].sentence) all.push([shown[x].index, shown[y].index]);
+    }
+    const id = this.selected >= 0 ? tr.tokens[this.selected].id : -1;
+    const mine = all.filter(([i]) => tr.tokens[i].id === id);
+    return mine.length ? mine : all;
+  }
+
+  _rebuildBridges() {
+    const tr = this.trace, L = tr.L;
+    if (this.bridges) { this.group.remove(this.bridges.mesh); this.bridges.geometry.dispose(); this.bridges = null; }
+    this.bridgeList = [];
+    const pairs = this.towers.length > 1 ? this.bridgePairs() : [];
+    if (!pairs.length) return;
+    this.bridges = new TubeBatch(pairs.length * (L + 1), BRIDGE_SEG, 6);
+    this.bridges.material.dispose();
+    this.bridges.mesh.material = this.bridgeMaterial;
+    this.bridges.mesh.renderOrder = 3;
+    this.group.add(this.bridges.mesh);
+    const pts = new Float32Array((BRIDGE_SEG + 1) * 3);
+    const order = (i) => this.towers.indexOf(tr.tokens[i].sentence);
+    let n = 0;
+    for (const [i, j] of pairs) {
+      const direct = Math.abs(order(i) - order(j)) === 1;      // neighbours: a straight bridge
+      for (let l = 0; l <= L; l++) {
+        const cos = tr.cos(l, i, j);
+        if (cos <= 0) continue;                                // nothing in common: no bridge at all
+        this.position(i, l, a);
+        this.position(j, l, b);
+        c.addVectors(a, b).multiplyScalar(0.5);
+        if (!direct) c.y += 3.4;                               // bow over the tower standing in between
+        sampleBezier(a, c, b, BRIDGE_SEG, pts);
+        this.bridges.write(n++, pts, BRIDGE_GAIN * cos, PALE, PALE, cos, 0);
+        this.bridgeList.push({ a: i, b: j, layer: l, cos });
+      }
+    }
+    this.bridges.commit(n);
   }
 
   // -------------------------------------------------------------- attention
@@ -316,14 +386,26 @@ export class TowerScene {
     if (!tr) return;
     this.floorMaterial.uniforms.uCurrent.value = this.floor;
     this.floorMaterial.uniforms.uFocus.value = this.focus;
+    // the range of floors that is drawn opens and closes smoothly around the current floor
+    const want = Number.isFinite(this.slab) ? (this.slab + 0.35) * DY : tr.L * DY + 20;
+    this.cut.value.set(this.floor * DY, this.cut.value.y > 1e5 ? want : this.cut.value.y + (want - this.cut.value.y) * Math.min(1, dt * 4));
 
     // a head light a little above and to the left of the viewer, so shading never hides a sphere
     this.lightDir.set(-0.35, 0.55, 1).applyQuaternion(this.camera.quaternion).normalize();
 
     const whole = Math.round(this.floor);
+    // Spheres outside the drawn range must not be picked either. The Picker skips entries
+    // of kind 1 when told to (it uses that for hidden images); the same flag is used here.
+    const pickKey = `${whole}|${this.slab}|${this.space.count}`;
+    if (pickKey !== this._pickKey) {
+      this._pickKey = pickKey;
+      for (let n = 0; n < this.space.count; n++) this.space.kind[n] = Math.abs(this.pickLayer[n] - whole) > this.slab ? 1 : 0;
+    }
     const arcKey = `${whole}|${this.selected}|${this.head}`;
     if (arcKey !== this._arcKey) { this._arcKey = arcKey; this._rebuildArcs(whole); }
     this.arcs.material.uniforms.uTime.value = time;
+    const bridgeKey = `${this.towers.join()}|${this.selected >= 0 ? tr.tokens[this.selected].id : -1}`;
+    if (bridgeKey !== this._bridgeKey) { this._bridgeKey = bridgeKey; this._rebuildBridges(); }
     this._ring(this.selRing, this.selected >= 0 && this.shown(this.selected) ? { token: this.selected, layer: whole } : null);
     const h = this.hovered;
     this._ring(this.hoverRing, h && !(h.token === this.selected && h.layer === whole) ? h : null);

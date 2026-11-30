@@ -48,3 +48,16 @@ Every number below comes from running the real model; none is made up.
 - Clicking a ball opens a small drawer: the top 5 guesses, the words it looks at most, and how alike it is to the same word in the other sentences.
 - Selecting a word draws a white ring around it. We never make it brighter, because brightness already means "how much it changed".
 - Two cautions we keep on screen as one line each: guesses are rough on early floors, and attention shows where a word looks, not why the model answers as it does.
+
+## Phase 4 – Comparing sentences
+
+- Some examples have two or three sentences. The "Compare" button gives each sentence its **own tower**, standing side by side. They never share the same space, so nothing is drawn on top of anything else.
+- Compare is off when you start. One click (or the C key) turns it on or off.
+- Each tower has its own colour, its own sentence written along the bottom, and its own next-word guesses.
+- Where two sentences contain the same word, a **bridge** joins the two balls on every floor.
+- A thick, bright bridge means the model treats the word the same way in both sentences on that floor. A thin, faint bridge means it treats them differently. The number behind it is the similarity of the two states, measured in all 1,024 dimensions.
+- The "bank" example: at floor 0 all three bridges are full, because the word alone is identical. Going up, the bridge from the river bank thins out (thinnest at floor 9, similarity 0.53) and then partly recovers (about 0.8 at the top). The bridge between the two money banks stays thick the whole way (never below 0.87).
+- The "cannot see ahead" example: the two sentences differ only in the last word, and all 12 earlier words have full bridges on every floor. That is the model reading left to right.
+- If the word you selected is shared, only its bridges are drawn, so one comparison is easy to read. Otherwise all shared words are joined.
+- When you go close to a floor with several towers, only that floor and the ones next to it are drawn, so the rows read like lines of text. The other floors are hidden, not dimmed, because brightness already has a meaning.
+- The tower now uses a longer camera lens, so the columns look straight and parallel, like a building drawing.

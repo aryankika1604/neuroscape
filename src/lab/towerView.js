@@ -14,6 +14,7 @@ import { TowerScene, DY, DEPTH, TEXT, ARC_MIN } from './tower.js';
 import { SENTENCE_COLORS } from './tokenScene.js';
 
 const DEG = Math.PI / 180;
+const LENS = 28;                  // field of view in the tower, degrees: a long lens keeps the columns nearly parallel
 const tmp = new THREE.Vector3();
 
 export class TowerView {
@@ -25,6 +26,7 @@ export class TowerView {
     this.picker = new Picker(this.scene.space, this.app.camera, this.app.view, this.app.canvas);
     this.picker.pixelTolerance = 5;
     this.picker.sphereRadius = () => 1.15;
+    this.picker.imagesVisible = () => false;     // entries flagged as not drawn are skipped (see tower.js)
 
     this.visible = false;
     this.pose = 'overview';         // overview | floor
@@ -36,6 +38,7 @@ export class TowerView {
     this.copies = [];               // label entries: the same words beside the current floor
     this.guesses = [];              // label entries: the next-word guess beside every floor
     this.drawerOpen = false;
+    this.compare = false;           // one tower per sentence, side by side
     this._whole = -1;
     this._drawerKey = '';
 
@@ -65,12 +68,28 @@ export class TowerView {
     this.scene.group.visible = on && !!this.trace;
     this.ruler.hidden = !on || !this.trace;
     this.legend.hidden = true;
+    this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
     if (!on) { this.playing = false; return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
   }
 
+  /** Every sentence as its own tower, side by side (true), or the first sentence alone (false). */
+  setCompare(on) {
+    const tr = this.trace, sc = this.scene;
+    if (!tr) return;
+    on = on && tr.meta.sentences.length > 1;
+    if (on === this.compare) return;
+    this.compare = on;
+    sc.setTowers(on ? tr.meta.sentences.map((_, k) => k) : [0]);
+    if (!sc.shown(sc.selected)) sc.selected = tr.lastOf(0);
+    this._labels();
+    if (this.pose === 'floor') this._enterFloor(this.floor, 1.1); else this.overview(1.1);
+    this.render();
+  }
+
   setTrace(trace) {
+    this.compare = false;
     this.scene.setTrace(trace);
     this.floorTarget = this.camFloor = this.scene.floor = 0;
     this.playing = false;
@@ -104,48 +123,59 @@ export class TowerView {
   }
 
   /**
-   * Camera pose that fits a box of the given half-size (as seen from the camera direction)
-   * into the part of the screen the chrome leaves free, looking at `centre`.
+   * Camera pose, seen from a given direction, in which the box min..max just fills the part
+   * of the screen the chrome leaves free. The eight corners are projected by hand with the
+   * camera's own basis and field of view; distance and aim are corrected until they fit
+   * (perspective makes the near side of the box larger, so there is no closed form).
    */
-  _frame(centre, halfWidth, halfHeight, azimuth, elevation, drawer = false) {
-    const cam = this.app.camera, t = Math.tan((cam.fov * DEG) / 2);
-    const free = this._free(drawer);
-    const shareY = Math.max(0.4, (free.height - free.top - free.bottom) / free.height);
-    const shareX = Math.max(0.4, (free.width - free.left - free.right) / free.width);
-    const dist = Math.max(halfHeight / (t * shareY), halfWidth / (t * cam.aspect * shareX * 0.94));
-    // The free area is not centred on the screen: aim a little lower and to the right, so
-    // that the box lands in the middle of it.
-    const target = centre.clone();
-    target.y -= ((free.bottom - free.top) / free.height) * dist * t;
-    const shift = ((free.right - free.left) / free.width) * dist * t * cam.aspect;
-    target.x += Math.cos(azimuth) * shift;
-    target.z -= Math.sin(azimuth) * shift;
-    return { position: target.clone().addScaledVector(this._direction(azimuth, elevation, tmp), dist), target };
+  _fitPose(min, max, azimuth, elevation, drawer = false) {
+    const cam = this.app.camera, t = Math.tan((LENS * DEG) / 2), free = this._free(drawer);
+    const x0 = -1 + (2 * free.left) / free.width, x1 = 1 - (2 * free.right) / free.width;
+    const y0 = -1 + (2 * free.bottom) / free.height, y1 = 1 - (2 * free.top) / free.height;
+    const back = this._direction(azimuth, elevation);                   // from the target towards the camera
+    const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
+    const up = new THREE.Vector3().crossVectors(back, right);
+    const target = min.clone().add(max).multiplyScalar(0.5);
+    let dist = min.distanceTo(max);
+    const v = new THREE.Vector3();
+    for (let pass = 0; pass < 20; pass++) {
+      let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+      for (let k = 0; k < 8; k++) {
+        v.set(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z).sub(target).addScaledVector(back, -dist);
+        const depth = Math.max(1e-3, -v.dot(back));
+        const px = v.dot(right) / (depth * t * cam.aspect), py = v.dot(up) / (depth * t);
+        lo = [Math.min(lo[0], px), Math.min(lo[1], py)];
+        hi = [Math.max(hi[0], px), Math.max(hi[1], py)];
+      }
+      const fill = Math.max((hi[0] - lo[0]) / (x1 - x0), (hi[1] - lo[1]) / (y1 - y0));
+      target.addScaledVector(right, ((lo[0] + hi[0]) / 2 - (x0 + x1) / 2) * dist * t * cam.aspect);
+      target.addScaledVector(up, ((lo[1] + hi[1]) / 2 - (y0 + y1) / 2) * dist * t);
+      dist *= Math.min(2, Math.max(0.5, fill / 0.95));
+    }
+    return { position: target.clone().addScaledVector(back, dist), target };
   }
 
-  _azimuth() {
-    // several towers are seen from the corner, so that none hides another
-    return (this.scene.towers.length > 1 ? 46 : 12) * DEG;
-  }
+  /** Viewing direction: several towers are seen from the corner, so that none hides another. */
+  _azimuth() { return (this.scene.towers.length > 1 ? 52 : 12) * DEG; }
 
-  /** The whole tower (or all towers) in view. */
+  /** The whole tower (or all towers) in view, with the sentence below and the guesses beside it. */
   overview(duration = 1.3) {
     if (!this.trace) return;
-    const b = this.scene.bounds(), az = this._azimuth(), el = 16 * DEG;   // high enough to see every floor from above
-    // seen from this direction; the near side looks larger, hence the extra depth term
-    const halfW = (b.size.x * Math.cos(az) + b.size.z * Math.sin(az)) / 2 + 6;
-    const halfH = b.size.y / 2 + 9 + (b.size.x * Math.sin(az) + b.size.z) * 0.12;
-    const p = this._frame(b.centre.clone().setY(b.centre.y - 2.5), halfW, halfH * 1.06, az, el);
+    const b = this.scene.bounds();
+    const p = this._fitPose(b.min.clone().add(tmp.set(0, -6, 0)), b.max.clone().add(tmp.set(14, 4, 4)), this._azimuth(), 16 * DEG);
     this.pose = 'overview';
     this.app.rig.setMode('orbit');
     return this.app.rig.travelToPose(p.position, p.target, duration, 0);
   }
 
-  /** Camera pose that frames one floor, a little from above. */
+  /** Camera pose that frames one floor, a little from above, with two floors either side. */
   _floorPose(l) {
-    const b = this.scene.bounds(), az = this._azimuth(), el = 17 * DEG;
-    const halfW = ((b.size.x * Math.cos(az) + b.size.z * Math.sin(az)) / 2) * 1.08 + 3;
-    return this._frame(new THREE.Vector3(b.centre.x, l * DY, b.centre.z), halfW, DY * 2.4, az, el, true);
+    const b = this.scene.bounds(), many = this.scene.towers.length > 1;
+    const min = b.min.clone().setY(l * DY - DY * (many ? 0.6 : 2.3)), max = b.max.clone().setY(l * DY + DY * (many ? 0.8 : 2.3));
+    max.x += 14;                                                        // the guess labels hang off the last word
+    // With several towers the floor is seen from higher up and more from the front, so the
+    // sentences read like lines of text, one behind the other, with the bridges between them.
+    return many ? this._fitPose(min, max, 22 * DEG, 38 * DEG, true) : this._fitPose(min, max, this._azimuth(), 17 * DEG, true);
   }
 
   _enterFloor(l, duration = 1.0) {
@@ -191,6 +221,7 @@ export class TowerView {
     this._drawerKey = '';
     if (hit === null || hit === undefined || hit === -1) { this.drawerOpen = false; return; }
     const token = typeof hit === 'number' ? hit : hit.token;
+    if (!this.scene.shown(token)) { this.scene.selected = token; this.setCompare(true); }   // it lives in another sentence
     this.scene.selected = token;
     for (const w of [...this.words, ...this.copies]) w.cls = w.token === token ? `${w.base} sel` : w.base;
     if (typeof hit !== 'number') {
@@ -264,6 +295,7 @@ export class TowerView {
       case 'o': case 'O': this.overview(); break;
       case ']': this.setHead(this.scene.head + 1); break;
       case '[': this.setHead(this.scene.head - 1); break;
+      case 'c': case 'C': this.setCompare(!this.compare); break;
       default: return;
     }
     e.preventDefault();
@@ -336,6 +368,13 @@ export class TowerView {
 
     const lifted = this.pose === 'floor' && sc.floor > 1.2;
     for (const c of this.copies) { c.hide = !lifted; c.pos[1] = sc.floor * DY - 2.6; }
+    // Close up, guesses of floors far above or below would only pile up on screen. They are
+    // hidden, never faded: for these labels faintness means probability.
+    // With several towers close up, only the current floor and its neighbours are drawn at all.
+    sc.slab = this.compare && this.pose === 'floor' ? 1 : Infinity;
+    const near = this.compare ? 1.5 : 6.5;
+    for (const w of this.words) w.hide = Number.isFinite(sc.slab) && sc.floor > 1.5;      // their floor is not drawn
+    for (const g of this.guesses) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
 
     const whole = Math.round(sc.floor);
     if (whole !== this._whole) { this._whole = whole; this._readouts(); this._legend(); }
@@ -368,6 +407,7 @@ export class TowerView {
           <option value="-1">Average of ${tr.H} heads</option>
           ${Array.from({ length: tr.H }, (_, h) => `<option value="${h}">Head ${h + 1}</option>`).join('')}
         </select>
+        <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 ? '' : 'disabled'} title="Put each sentence of this example in its own tower, side by side, and join the words they share (C). Close up, only the current floor and the ones next to it are drawn.">Compare</button>
         <button id="tw-space" title="The older view: tokens placed by a 3D projection of their states">Space view</button>
       </div>`;
     this.el.hidden = false;
@@ -378,6 +418,7 @@ export class TowerView {
     $('#tw-play').addEventListener('click', () => this.play());
     $('#tw-whole').addEventListener('click', () => this.overview());
     $('#tw-space').addEventListener('click', () => this.lab.setKind('space'));
+    $('#tw-compare').addEventListener('click', () => this.setCompare(!this.compare));
     $('#tw-head').value = String(this.scene.head);
     $('#tw-head').addEventListener('change', (e) => this.setHead(Number(e.target.value)));
 
@@ -407,6 +448,7 @@ export class TowerView {
       <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two, from 0° (unchanged) to ${c.scaleDeg}° (the largest in this example). In this example a typical step is ${c.medianDeg}°; the step from floor 0 to 1 is ${c.floor1Deg[0]}–${c.floor1Deg[1]}°."><span class="sw glow"></span><span>Glow, thick line = word changed · 0°–${c.scaleDeg}°</span></div>
       <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
       <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure</span></div>
+      ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
       ${first}`;
     this.legend.hidden = false;
   }

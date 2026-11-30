@@ -27,6 +27,7 @@ export class CameraRig {
     this.controls.maxDistance = 1400;
     this.controls.target.copy(HOME.target);
 
+    this.baseFov = BASE_FOV;      // field of view at rest; a view may ask for a longer lens (see lab/towerView.js)
     this.mode = 'orbit';          // orbit | fly
     this.travel = null;
     this.follow = null;           // { position: Vector3, lookAt: Vector3 } set every frame by the fusion ride
@@ -106,7 +107,7 @@ export class CameraRig {
     return new Promise((resolve) => {
       this.travel?.resolve();
       this.controls.enabled = false;
-      this.travel = { from, mid, to, q0, q1, target: target.clone(), t: 0, dur, resolve, kick: Math.min(22, len * 0.08) };
+      this.travel = { from, mid, to, q0, q1, target: target.clone(), t: 0, dur, resolve, kick: Math.min(22, len * 0.08), fov0: cam.fov };
     });
   }
 
@@ -126,7 +127,7 @@ export class CameraRig {
     return new Promise((resolve) => {
       this.travel?.resolve();
       this.controls.enabled = false;
-      this.travel = { from, mid, to, q0, q1, target: target.clone(), t: 0, dur: duration, resolve, kick };
+      this.travel = { from, mid, to, q0, q1, target: target.clone(), t: 0, dur: duration, resolve, kick, fov0: cam.fov };
     });
   }
 
@@ -147,7 +148,7 @@ export class CameraRig {
     if (!this.travel) return;
     const tr = this.travel;
     this.travel = null;
-    this._setFov(BASE_FOV);
+    this._setFov(this.baseFov);
     this.controls.target.copy(tr.target);
     this.controls.enabled = this.mode === 'orbit';
     tr.resolve();
@@ -174,7 +175,7 @@ export class CameraRig {
         k * k * tr.from.z + 2 * k * e * tr.mid.z + e * e * tr.to.z,
       );
       cam.quaternion.slerpQuaternions(tr.q0, tr.q1, easeInOut(Math.min(1, tr.t * 1.25)));
-      this._setFov(BASE_FOV + tr.kick * Math.sin(Math.PI * tr.t));
+      this._setFov(tr.fov0 + (this.baseFov - tr.fov0) * e + tr.kick * Math.sin(Math.PI * tr.t));
       if (tr.t >= 1) this.cancelTravel();
       return;
     }

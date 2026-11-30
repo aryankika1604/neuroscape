@@ -230,6 +230,7 @@ kbd { background: #1b2940; border: 1px solid #34435e; border-radius: 5px; paddin
 #twlegend .sw { flex: none; width: 34px; height: 10px; border-radius: 5px; }
 #twlegend .sw.glow { background: linear-gradient(90deg, #1b4a47, var(--cyan) 70%, #eafffb); height: 3px; clip-path: polygon(0 35%, 100% 0, 100% 100%, 0 65%); height: 10px; }
 #twlegend .sw.arc { height: 0; border-top: 3px solid #ffb840; border-radius: 0; }
+#twlegend .sw.bridge { height: 6px; background: #dbe6ff; border-radius: 3px; }
 #twlegend .sw.guess { height: auto; font: 600 12px ui-monospace, monospace; color: var(--purple); text-align: center; }
 #panel .note { color: #7f8ea8; font-size: 11.5px; margin: 3px 0 2px 6px; }
 @media (max-width: 900px) { #twlegend { display: none; } }

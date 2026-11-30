@@ -9,6 +9,10 @@
 //   column  the tube joining a token's spheres on neighbouring floors
 //   ring    a flat ring that marks the selected or hovered sphere
 //
+// uCut = (height, half-range): fragments further than half-range from that height are not
+// drawn at all. When several towers are looked at close up, only the current floor and its
+// neighbours are shown this way. Nothing is ever dimmed by distance: brightness is data.
+//
 // Written with AI assistance (Claude Code).
 
 export const floorVertex = /* glsl */ `
@@ -19,13 +23,16 @@ varying vec2 vPos;           // position on the floor in world units, from its c
 varying vec2 vSize;
 varying float vFloor;
 varying vec3 vColor;
+varying float vY;
 
 void main() {
   vSize = aInfo.yz;
   vPos = uv * vSize;
   vFloor = aInfo.x;
   vColor = aColor;
-  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vY = world.y;
+  gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
@@ -34,13 +41,16 @@ uniform float uCurrent;      // the floor the viewer is on (fractional while tra
 uniform float uFocus;        // 0 = overview (all floors equal), 1 = parked at a floor
 uniform float uCell;         // grid spacing, world units
 uniform float uOpacity;
+uniform vec2 uCut;
 
 varying vec2 vPos;
 varying vec2 vSize;
 varying float vFloor;
 varying vec3 vColor;
+varying float vY;
 
 void main() {
+  if (abs(vY - uCut.x) > uCut.y) discard;
   // anti-aliased grid lines: distance to the nearest line, measured in pixels
   vec2 cell = vPos / uCell;
   vec2 g = abs(fract(cell - 0.5) - 0.5) / max(fwidth(cell), vec2(1e-5));
@@ -86,6 +96,7 @@ uniform vec3 uLightDir;      // direction towards the light, world space
 uniform float uAmbient;
 uniform float uGlowGain;     // emitted light per unit of aGlow
 uniform float uDim;          // 1 = normal, below 1 = a faint "ghost" copy
+uniform vec2 uCut;
 
 varying vec3 vWorld;
 varying vec3 vNormal;
@@ -93,6 +104,7 @@ varying vec3 vColor;
 varying float vGlow;
 
 void main() {
+  if (abs(vWorld.y - uCut.x) > uCut.y) discard;
   vec3 N = normalize(vNormal);
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 L = normalize(uLightDir);
@@ -119,12 +131,15 @@ attribute vec2 aParam;       // x = strength (0..1, data), y = unused
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vStrength;
+varying float vY;
 
 void main() {
   vUv = uv;
   vColor = aColorB;
   vStrength = aParam.x;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vY = world.y;
+  gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
@@ -132,12 +147,15 @@ export const columnFragment = /* glsl */ `
 uniform float uBase;         // brightness of a column that carries no change at all
 uniform float uGain;         // extra brightness per unit of strength
 uniform float uDim;
+uniform vec2 uCut;
 
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vStrength;
+varying float vY;
 
 void main() {
+  if (abs(vY - uCut.x) > uCut.y) discard;
   float shade = 0.62 + 0.38 * sin(vUv.y * 6.28318);              // cheap cylindrical shading
   gl_FragColor = vec4(vColor * (uBase + uGain * vStrength) * shade * uDim, 1.0);
 }
