@@ -1,0 +1,79 @@
+<!doctype html>
+<!--
+  Parity check: does CLIP running in this browser (transformers.js, quantized ONNX)
+  produce the same vectors as the offline PyTorch pipeline?
+  The fixture is written by pipeline/build.py. Open this page over http, not file://.
+  Written with AI assistance (Claude Code).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroScape parity check</title>
+  <style>
+    body { margin: 0; padding: 32px 16px; background: #090e1a; color: #eef3fc; font: 15px/1.5 system-ui, sans-serif; }
+    main { max-width: 760px; margin: auto; }
+    h1 { margin: 0 0 6px; letter-spacing: -.02em; }
+    p { color: #a6b5cc; }
+    table { width: 100%; border-collapse: collapse; margin: 18px 0; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #26334a; }
+    th { color: #78e5d7; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+    td.n { text-align: right; font-family: ui-monospace, monospace; }
+    .verdict { padding: 14px 18px; border-radius: 12px; background: #111a2b; border: 1px solid #26334a; font-weight: 600; }
+    .pass { color: #5ef0c8; } .fail { color: #ff8f8f; }
+  </style>
+</head>
+<body><main>
+  <h1>Browser parity check</h1>
+  <p>Embeds the fixture phrases with <code>Xenova/clip-vit-base-patch32</code> (half-precision weights, the app's default) in this browser and compares them with the vectors the Python pipeline produced with the original PyTorch weights. Pass: mean cosine ≥ 0.97 and every phrase ≥ 0.95. Add <code>?dtype=q8</code> to test the 8-bit “lite” weights instead.</p>
+  <div class="verdict" id="verdict">Downloading the text model (about 127 MB, cached afterwards)…</div>
+  <table><thead><tr><th>Phrase</th><th style="text-align:right">Single template</th><th style="text-align:right">Ensemble</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script type="module">
+  import { AutoTokenizer, CLIPTextModelWithProjection } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
+
+  const MODEL = 'Xenova/clip-vit-base-patch32';
+  const DTYPE = new URLSearchParams(location.search).get('dtype') ?? 'fp16';
+  const verdict = document.getElementById('verdict');
+  const unit = (v) => { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s); return Array.from(v, (x) => x / s); };
+  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+
+  try {
+    const fixture = await (await fetch('parity_fixture.json')).json();
+    const tokenizer = await AutoTokenizer.from_pretrained(MODEL);
+    const model = await CLIPTextModelWithProjection.from_pretrained(MODEL, { dtype: DTYPE, device: 'wasm' });
+    const embed = async (texts) => {
+      const { text_embeds } = await model(tokenizer(texts, { padding: true, truncation: true }));
+      const [n, d] = text_embeds.dims;
+      return Array.from({ length: n }, (_, i) => unit(text_embeds.data.subarray(i * d, (i + 1) * d)));
+    };
+
+    const single = await embed(fixture.strings);
+    const acc = fixture.strings.map(() => new Array(single[0].length).fill(0));
+    for (const tpl of fixture.templates) {
+      const e = await embed(fixture.strings.map((s) => tpl.replace('{}', s)));
+      e.forEach((v, i) => v.forEach((x, j) => { acc[i][j] += x; }));
+    }
+    const ens = acc.map(unit);
+
+    const cosS = single.map((v, i) => dot(v, fixture.single[i]));
+    const cosE = ens.map((v, i) => dot(v, fixture.ensemble[i]));
+    const rows = document.getElementById('rows');
+    fixture.strings.forEach((s, i) => {
+      const tr = document.createElement('tr');
+      const td = (text, cls) => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; };
+      tr.append(td(s), td(cosS[i].toFixed(4), 'n'), td(cosE[i].toFixed(4), 'n'));
+      rows.appendChild(tr);
+    });
+    const mean = (a) => a.reduce((x, y) => x + y) / a.length;
+    const ok = mean(cosE) >= 0.97 && Math.min(...cosE) >= 0.95;
+    verdict.textContent = `${ok ? 'PASS' : 'FAIL'} (${DTYPE}): ensemble mean cosine ${mean(cosE).toFixed(4)}, minimum ${Math.min(...cosE).toFixed(4)} (single template mean ${mean(cosS).toFixed(4)})`;
+    verdict.classList.add(ok ? 'pass' : 'fail');
+    window.parity = { ok, mean: mean(cosE), min: Math.min(...cosE) };
+  } catch (err) {
+    verdict.textContent = `Could not run the check: ${err.message}`;
+    verdict.classList.add('fail');
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+{
+ "model": "Qwen/Qwen3-0.6B-Base",
+ "nLayers": 28,
+ "nHeads": 16,
+ "dim": 1024,
+ "examples": [
+  {
+   "id": "bank",
+   "title": "One word, three contexts",
+   "sentences": [
+    "The fisherman sat on the river bank",
+    "She deposited the money in the bank",
+    "They opened an account at the bank"
+   ],
+   "bytes": 174784
+  },
+  {
+   "id": "capital",
+   "title": "Watching an answer form",
+   "sentences": [
+    "The capital of Japan is",
+    "The capital of France is",
+    "The Eiffel Tower is located in the city of"
+   ],
+   "bytes": 171160
+  },
+  {
+   "id": "lookahead",
+   "title": "The model cannot see ahead",
+   "sentences": [
+    "The trophy did not fit in the suitcase because it was too big",
+    "The trophy did not fit in the suitcase because it was too small"
+   ],
+   "bytes": 281720
+  },
+  {
+   "id": "repeat",
+   "title": "Copying a pattern with attention",
+   "sentences": [
+    "red blue green yellow red blue green yellow red blue",
+    "Monday Tuesday Wednesday Thursday Friday Saturday"
+   ],
+   "bytes": 122872
+  },
+  {
+   "id": "spring",
+   "title": "Three senses of one word",
+   "sentences": [
+    "The flowers bloom every spring",
+    "The mattress has a broken spring",
+    "Deer drank from the mountain spring"
+   ],
+   "bytes": 125392
+  },
+  {
+   "id": "agreement",
+   "title": "Singular or plural?",
+   "sentences": [
+    "The dog near the trees",
+    "The dogs near the tree"
+   ],
+   "bytes": 55296
+  }
+ ]
+}

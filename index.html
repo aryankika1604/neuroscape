@@ -1,0 +1,125 @@
+<!doctype html>
+<!--
+  NeuroScape: an explorable universe inside an AI.
+  CS460 Computer Graphics, UMass Boston, Fall 2026 final project.
+  Code written with AI assistance (Claude Code). Libraries, model, images and
+  AI use are credited in ATTRIBUTION.md.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroScape</title>
+  <meta name="description" content="Fly through the way an AI model organises concepts and images.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090e1a'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2378e5d7'/%3E%3Ccircle cx='7' cy='9' r='2' fill='%23b4a2ff'/%3E%3Ccircle cx='25' cy='22' r='2.5' fill='%23ffb879'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="scene" tabindex="0" aria-label="3D universe of concepts"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <div id="vignette" aria-hidden="true"></div>
+
+  <header id="topbar">
+    <div class="brand">
+      <b>NEUROSCAPE</b>
+      <span id="tagline">an explorable universe inside an AI</span>
+    </div>
+    <div id="search" role="search">
+      <input id="q" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Search any idea, e.g. “underwater research laboratory”" aria-label="Search concepts">
+      <div id="suggest" hidden></div>
+    </div>
+    <div class="top-actions">
+      <span id="model-chip" class="chip" title="The CLIP text model (about 127 MB) is downloaded once, the first time you run a semantic search, and then cached by your browser. Add ?lite to the address for a 64 MB version that is less exact.">AI model: not loaded</span>
+      <button id="btn-upload" title="Add your own image to the universe">Add image</button>
+      <button id="btn-tour" title="Guided tour">Tour</button>
+      <button id="btn-help" title="Controls and credits" aria-label="Help">?</button>
+      <input id="file" type="file" accept="image/*" hidden>
+    </div>
+  </header>
+
+  <aside id="panel" hidden></aside>
+
+  <nav id="legend" aria-label="Categories"></nav>
+
+  <footer id="dock">
+    <div id="context" hidden></div>
+    <div id="modes" role="toolbar" aria-label="Modes">
+      <div class="group" title="What you are doing">
+        <button data-mode="explore" class="active">Explore</button>
+        <button data-mode="fusion">Fusion</button>
+        <button data-mode="layers">Layers</button>
+        <button data-mode="lens">Lens</button>
+        <button data-mode="llm" title="Inside a language model: real hidden states, attention and predictions of a small Qwen model">LLM Lab</button>
+      </div>
+      <div class="group" title="How 512 dimensions are flattened to 3">
+        <button data-layout="umap" class="active">UMAP</button>
+        <button data-layout="pca">PCA</button>
+      </div>
+      <div class="group">
+        <button id="btn-honesty" title="Colour every point by how faithfully the 3D map keeps its true neighbours">Honesty</button>
+        <button id="btn-fly" title="Fly with W A S D (press F)">Fly</button>
+        <button id="btn-reset" title="Reset the camera (press R)">Reset</button>
+      </div>
+    </div>
+    <div id="hint">Drag to orbit · scroll to zoom · click a star · double-click to travel</div>
+  </footer>
+
+  <aside id="labside" hidden></aside>
+  <div id="lenstable" hidden></div>
+  <div id="caption" hidden></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <div id="drop" hidden><div>Drop an image to place it in the universe</div></div>
+
+  <div id="help" hidden>
+    <div class="sheet">
+      <button class="close" aria-label="Close">×</button>
+      <h2>NeuroScape</h2>
+      <p>Every star is a word or phrase and every picture is a photograph. Their positions come from <b>CLIP</b>, an AI model that turns text and images into lists of 512 numbers. Things the model considers related end up close together. Similarity is always measured in the full 512 dimensions; the 3D map is an approximation of it.</p>
+      <div class="cols">
+        <div>
+          <h3>Move</h3>
+          <ul>
+            <li><kbd>drag</kbd> orbit, <kbd>scroll</kbd> zoom, <kbd>right-drag</kbd> pan</li>
+            <li><kbd>click</kbd> select, <kbd>double-click</kbd> travel</li>
+            <li><kbd>F</kbd> fly mode: <kbd>W A S D</kbd> <kbd>Q E</kbd>, <kbd>Shift</kbd> boost</li>
+            <li><kbd>R</kbd> reset camera, <kbd>Esc</kbd> clear selection</li>
+            <li><kbd>/</kbd> search, <kbd>H</kbd> honesty view, <kbd>B</kbd> bloom</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Modes</h3>
+          <ul>
+            <li><b>Explore</b>: select a concept to light up its true neighbours.</li>
+            <li><b>Fusion</b>: blend two concepts and ride the path between them.</li>
+            <li><b>Layers</b>: watch meaning form across the model's 12 layers.</li>
+            <li><b>Lens</b>: re-sort the universe along an axis you define.</li>
+            <li><b>Honesty</b>: see where the 3D map misrepresents the model.</li>
+            <li><b>LLM Lab</b>: step through the layers of a small Qwen language model: token states, attention heads and the logit lens, all from real forward passes.</li>
+          </ul>
+        </div>
+      </div>
+      <h3>Credits</h3>
+      <p class="small">Rendering: <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT). Model: <a href="https://github.com/openai/CLIP" target="_blank" rel="noopener">OpenAI CLIP ViT-B/32</a> (MIT), run in your browser with <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">transformers.js</a> (Apache-2.0). LLM Lab model: <a href="https://huggingface.co/Qwen/Qwen3-0.6B-Base" target="_blank" rel="noopener">Qwen3-0.6B-Base</a> (Apache-2.0), run offline with PyTorch. Images: CC0 works from Wikimedia Commons; select a picture to see its author and source. Code written with AI assistance (Claude Code). Full list in <a href="ATTRIBUTION.md" target="_blank" rel="noopener">ATTRIBUTION.md</a>. <a href="proposal/" target="_blank" rel="noopener">Original proposal</a>.</p>
+    </div>
+  </div>
+
+  <div id="loading">
+    <div class="box">
+      <b>NEUROSCAPE</b>
+      <div class="bar"><i id="loadbar"></i></div>
+      <span id="loadmsg">Loading the universe…</span>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

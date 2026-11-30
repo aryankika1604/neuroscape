@@ -1,0 +1,9 @@
+.venv/
+pipeline/cache/
+pipeline/raw_images/
+__pycache__/
+*.pyc
+.DS_Store
+node_modules/
+tools/tests/shots/
+~$*
