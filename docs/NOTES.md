@@ -13,7 +13,7 @@ Every number below comes from running the real model; none is made up.
 - The model reads a sentence in 28 steps. We call each step a floor. Floor 0 is the raw words.
 - For every word on every floor we now record how much its meaning-vector **turned** since the floor below.
 - We show that turn as an angle. 0° means "did not change". 90° means "completely different direction".
-- What the real numbers look like: the first step (floor 0 to 1) turns every word by about 80–90°. After that a normal step is about 20°, and the biggest is about 50°.
+- What the real numbers look like: the first step (floor 0 to 1) turns every word by about 80–90°. After that a normal step is about 20°, and the biggest is between 35° and 60°, depending on the sentence.
 - Because we use an angle, one simple scale (0° to about 91°) shows both the big first step and the small later ones. Nothing is cut off or stretched.
 - The very first word of a sentence behaves oddly in this model: it changes a lot on floors 1–3 and then almost freezes (under 1° per floor) from floor 4 to 26. We draw it as it is, but we do not let it set the scale, and the legend says so.
 - Attention is "which earlier words a word looks at". The model has 16 attention heads per floor. By default we show their **average**, and say that it is an average.
@@ -87,3 +87,13 @@ Every number below comes from running the real model; none is made up.
 - We did not hand-pick the recorded ones for looks. The program tried all 448 heads and kept the one that hurts the answer most and the one that helps it most.
 - Honest results: removing floor 1 head 4 makes "Tokyo" disappear completely (47% to 0%). But removing the famous-looking "copy" head (floor 4 head 11) barely matters: "green" only drops from 75% to 72%. The model has other ways to get there. Some heads even make the answer better when removed.
 - We checked in code that a removal takes away exactly that one head's contribution and nothing else, and that the floors below it are identical to the bit.
+
+## Phase 7 – Documentation
+
+- The README is rewritten in plain words. It now starts with the tower, because that is the main thing we show.
+- It has a table that says what each thing on screen means, a list of keys, what each example shows, and how to run and rebuild everything.
+- It lists every check the code makes against the model, so a reader can see why the pictures can be trusted.
+- The report (`report/report.tex`) describes the tower under the course topics it uses: transformations and instancing, camera and projection, lighting and shaders, generated geometry, picking, and animation.
+- All report figures were taken again from the current site: four of the tower, four of the concept map.
+- Two parts are left empty on purpose, in both the README and the report: **who did what**, and **how AI tools were used**. The team has to write these.
+- Still to do by hand: add team names and the site link, and compile the report once (it has not been compiled yet).

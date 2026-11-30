@@ -1,176 +1,215 @@
 # NeuroScape
 
-**An explorable universe inside an AI.** CS460 Computer Graphics final project, UMass Boston, Fall 2026.
+**Look inside AI models, in 3D, in the browser.** CS460 Computer Graphics final project, UMass Boston, Fall 2026.
 
-NeuroScape turns the embedding space of a pretrained AI model (OpenAI CLIP) into a 3D universe in the browser: 2,226 concepts and 612 photographs. Every star is a word or phrase, every picture is a photograph, and things the model considers related sit close together. You can fly through it, select a concept to light up its true neighbours, blend two concepts and ride the path between them, watch meaning form across the model's layers, and add your own words and images, which the model places live in your browser.
-
-The **LLM Lab** goes inside a second model, a small Qwen causal language model: step through its 28 layers and watch real token states move in one fixed projection, follow a token's trajectory, compare the same word in different sentences, inspect any attention head, and read the logit lens to see when a prediction forms.
-
-> Live site: _add the GitHub Pages link here once the repository is published_
+> Live site: _add the GitHub Pages link here_
 > Team: _add names here_
+
+## What it is
+
+NeuroScape has two parts.
+
+1. **LLM Lab (the tower).** A small language model reads a sentence. The model has 28 layers, so we draw it as a tower with 29 floors. Floor 0 is the sentence as typed. The top floor is the model's answer. You ride up the tower and see what the model does to each word on each floor.
+2. **Concept map.** 2,226 words and 612 photos, placed in 3D by an image-and-text model (CLIP). Things the model finds similar sit close together.
+
+Every number on screen comes from running the real model. Nothing is made up or tuned to look good.
 
 ## Run it
 
-It is a static site with no build step. Modules, `fetch` and workers need http, so serve the folder:
+It is a plain website with no build step. It must be served over http:
 
 ```sh
 python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-To also trace **your own sentences** through the language model, use the small Python server instead. It serves the same site and adds live tracing (needs [uv](https://docs.astral.sh/uv/); the first run downloads the 1.2 GB model):
+That is enough for everything that is recorded: six example sentences and a few "remove a head" runs for each.
+
+To type **your own sentence**, or to remove **any** attention head, run the small Python server instead. It serves the same site and runs the model on your machine. It needs [uv](https://docs.astral.sh/uv/). The first run downloads the model (1.2 GB).
 
 ```sh
 cd pipeline && uv run python llm_server.py
-# then open http://127.0.0.1:8000 and choose LLM Lab
+# then open http://127.0.0.1:8000
 ```
 
-Without that server the LLM Lab still works, with six recorded runs of the model.
+Tested in Chrome only. It needs WebGL 2.
 
-It needs WebGL 2 and module workers. It has been tested in Chrome only; other current browsers should work but have not been checked. Semantic search, adding concepts and adding images download the CLIP model once (about 127 MB for text, 176 MB more for images) and then run offline from the browser cache. Add `?lite` to the address for smaller, less exact weights. Everything else works without the model.
+## The tower
 
-## What you can do
+### What you see
 
-| | |
+| You see | It means |
 |---|---|
-| **Explore** | Drag to orbit, scroll to zoom, click a star to select it, double-click to travel. The selection becomes a sun; its nearest concepts become lit planets joined by pulsing arcs whose thickness follows cosine similarity. |
-| **Fly** | Press `F`, then `W A S D`, `Q`/`E`, drag to look, `Shift` to boost. Concepts near the camera are promoted from points to lit spheres. |
-| **Search** | Type any label, or press Enter on any phrase to embed it with CLIP in the browser and see where it belongs. |
-| **Grow** | "Add to the universe" on a searched phrase, or drop an image anywhere on the page. New items are placed among their nearest neighbours and remembered in this browser. |
-| **Fusion** | Choose two concepts, drag the slider to blend them (`slerp` in 512 dimensions) and press "Ride the path". |
-| **Layers** | Scrub through the 12 layers of CLIP's text encoder and watch clusters form. |
-| **Lens** | Type two ideas (for example *nature* and *technology*) and the universe re-sorts along that direction. |
-| **LLM Lab** | Real activations of Qwen3-0.6B-Base. Drag the layer slider (or `←` `→`), click a token to see its trajectory, its twins in other sentences, its nearest tokens and the logit lens; turn on attention and pick a head (`↑` `↓`); open the logit-lens table. Double-click a token to zoom to its sentence. |
-| **Honesty** | Press `H`. Stars are coloured by how many of their true neighbours the 3D map kept. Switch UMAP to PCA and watch it turn red. |
-| **Tour** | A one-minute guided flight through all of the above. |
+| Where a ball sits | Only three plain things. Left to right: the order of the words. Up: the floor (layer). Depth: which sentence. No measurement is hidden in the position. |
+| Glow of a ball, and thickness of the line below it | How much that word changed since the floor below. It is the angle between its two states, from 0° (no change) to about 90°. The legend prints the scale. |
+| Arcs on the current floor | Which earlier words the selected word looks at (attention). A thicker arc is a bigger share. A pulse runs from the word looked at to the word looking. It is the average of the 16 attention heads unless you pick one head. |
+| Label next to the last word | The model's best guess for the next word on that floor, with its probability. Faint means unsure. The boxed label on the top floor is the model's real answer. |
+| Bridges between towers (Compare) | The same word in two sentences. Thick and bright means the model treats the two alike on that floor. |
+| A faint tower behind the tower | Only after you remove a head: the model before the change. |
+| White ring | The word you selected. We use a ring, not extra brightness, because brightness already means "how much it changed". |
 
-Keyboard: `F` fly, `R` reset camera, `H` honesty, `B` bloom, `/` search, `?` help, `Esc` clear.
+Pieces of one word sit together. For example the model splits "fisherman" into "fish" and "erman".
 
-A URL can open the app in a given state: `?select=dog`, `?fusion=doctor,robot&alpha=0.5`, `?fusion=dog,wolf&ride`, `?mode=layers&layer=4`, `?layout=pca&honesty=1`, `?lens=nature,technology`, `?q=underwater research laboratory`, `?cat=animals`, `?tour=1`, `?nointro=1`, `?debug=1` (frame-rate meter), and for the lab `?mode=llm&trace=capital&layer=24&table=1` or `?mode=llm&trace=repeat&layer=4&attn=1&head=11` (also `token=`, `view=raw`, `paths=all`, `play=1`).
+### How to move
 
-## How it works
+- **Scroll**, or **↑ ↓**: one floor up or down. The camera glides.
+- **← →**: the next or previous word.
+- **Click a ball**: details in a small drawer (top 5 guesses, what it looks at, how alike it is to the same word in other sentences).
+- **Drag** to turn the view. **Pinch** or **Ctrl + scroll** to zoom.
+- **Space**: play, a ride from floor 0 to the top. **O**: the whole tower.
+- **S**: story. A few short captions walk you through the example. **Esc** gives control back.
+- **C**: compare. Each sentence of the example gets its own tower, side by side.
+- **[ ]**: step through the attention heads.
+- **P**: hide all controls and go full screen. **Esc** or **P** brings them back.
+- The ruler on the left lists the floors. Click a number to go there.
+- **?** explains everything on one page. Hover over any control for a short explanation.
+
+### Examples and what they show
+
+Each caption in a story is checked by code against the model (`pipeline/build_llm.py`).
+
+- **One word, three contexts.** "bank" ends three sentences. At floor 0 the three are identical. By floor 9 the river bank is least like the two money banks (similarity 0.53). At the top it has partly come back (about 0.8). The two money banks stay close on every floor (never below 0.87).
+- **Watching an answer form.** "The capital of Japan is". At floor 19 the model expects a blank. "Tokyo" becomes the top guess at floor 24 and stays. The real answer is Tokyo, 47%.
+- **The model cannot see ahead.** Two sentences that differ only in the last word. Every earlier word is exactly the same in both, on every floor.
+- **Copying a pattern.** "red blue green yellow red blue green yellow red blue". On floor 4, head 11 puts 71% of its attention on the earlier "green". The answer is "green", 75%.
+- **Three senses of one word.** "spring" as a season, a coil and a water source. The three are furthest apart around floor 7.
+- **Singular or plural?** "The dog near the trees". On floor 18 the model wrongly guesses "are". From floor 25 it settles on "is".
+
+### Remove a head
+
+A model has many small parts called attention heads: 16 on each floor. You can switch one off and run the model again.
+
+- Click an arc, then press **Delete**. An arc is the average of 16 heads, so the program picks the head that carries most of it and tells you which.
+- Or choose one from the **Remove a head…** menu. Those runs are recorded, so they work without the server.
+- The bright tower is the new run. Behind it, from that floor up, is a faint copy of the old run. Short bridges show how much each word changed.
+- One line gives the answer before and after. **Reset** brings the untouched model back.
+
+We did not pick the recorded ones by hand. The program tried all 448 heads for each example and kept the one that hurts the answer most and the one that helps it most. Some results are messy, and we show them as they are:
+
+- Removing floor 1 head 4 from "The capital of Japan is" makes "Tokyo" vanish (47% to 0%).
+- Removing floor 4 head 11, the head that looks like it copies the pattern, hardly matters ("green" 75% to 72%). The model has other ways to get there.
+
+### Things to keep in mind
+
+- Guesses on low floors are rough. The model was only trained to be read at the top.
+- Attention shows where a word looks, not why the model answers as it does.
+- Gliding between floors is animation. The model has no "floor 7.4".
+- The first word of a sentence behaves oddly in this model: it changes a lot on floors 1 to 3 and then almost freezes. We draw it as it is, but it is not used to set the glow scale.
+- From floor 4 up, most of the averaged attention goes to the first word. That is what this model does.
+- The model is small (0.6 billion parameters). A bigger one may behave differently.
+
+## Concept map
+
+The second tab. No new work was done on it for the tower, but it still works.
+
+- **Explore**: click a star to light up its true neighbours. Double-click to fly there.
+- **Search**: type any word or phrase. Press Enter to let the model place a new phrase.
+- **Add image**: drop a picture on the page. It is placed next to the concepts it resembles. It never leaves your browser.
+- **Layers**: the same words after each of CLIP's 12 layers.
+- **Honesty** (H): colours each star by how well the 3D map kept its true neighbours.
+- **More** menu: **Fusion** (blend two concepts and ride the path), **Lens** (sort everything along an axis you choose), **Tour**, and **Space view** (the Lab's earlier view, where words are placed by a 3D projection of their states).
+
+Search and adding things download the CLIP model once (about 127 MB for text, 176 MB more for images). Add `?lite` to the address for smaller, less exact weights.
+
+## Links that open a certain view
+
+- `?trace=bank&floor=9&compare=1` : an example, a floor, compare on
+- `?trace=capital&story=1` : play the story
+- `?trace=repeat&cut=2-5` : floor 2, head 5 removed
+- `?mode=explore` : the concept map. Also `?select=dog`, `?fusion=doctor,robot&alpha=0.5`, `?lens=nature,technology`, `?q=volcano`, `?layout=pca&honesty=1`, `?tour=1`
+- `?view=space&trace=capital&layer=24` : the earlier Space view
+- `?nointro=1` skips the map's opening animation. `?debug=1` shows a frame-rate meter.
+
+## How it is built
 
 ```
-OFFLINE (Python, run once)                    BROWSER (static site)
-concept lists + CC0 images                    index.html + ES modules + import map
-  -> CLIP ViT-B/32 embeddings (512-d)           src/data/     loads typed arrays
-  -> per-modality centring                      src/scene/    Three.js scene + GLSL shaders
-  -> PCA / UMAP / per-layer layouts             src/interact/ picking, camera, tour
-  -> true neighbours, trust scores, atlas       src/ai/       CLIP in a Web Worker
-  -> data/*.json, *.f32, *.u16, *.webp          src/ui/       panels and controls
-Qwen3-0.6B-Base forward passes (PyTorch)        src/lab/      LLM Lab: token scene, panels
-  -> data/llm/*.nst (recorded traces)
-  -> llm_server.py (optional, live traces)
+OFFLINE (Python, run once)                      BROWSER (plain website)
+Qwen3-0.6B-Base, real forward passes            index.html + JavaScript modules, no build step
+  -> state of every word on every floor         src/lab/       the tower, its controls, the trace reader
+  -> change between floors, attention,          src/shaders/   GLSL written by hand
+     next-word guesses, similarities            src/scene/     tubes, labels, the concept map
+  -> data/llm/*.nst (6 examples, 13 removals)   src/interact/  picking, camera
+CLIP, 2,226 words and 612 photos                src/ui/        tabs, menus, help
+  -> data/*.f32, *.u16, *.webp                  src/ai/        CLIP running in the browser
 ```
 
-The site needs no server; the optional local one only adds live tracing in the LLM Lab. Similarity is always computed in the full 512 dimensions in JavaScript (a brute-force pass over about 3,000 vectors takes a millisecond or two); 3D positions are only ever used for drawing.
-
-Two mechanisms carry most of the app:
-
-1. **Morph.** Every item has two position attributes, `a` and `b`, and the vertex shaders draw `mix(a, b, uMix)`. The big-bang intro, the UMAP/PCA switch, the layer slider and the lens are all the same thing with different targets (`src/scene/universe.js`).
-2. **Placement of unseen vectors.** A vector that was never part of a layout is placed from where its nearest text concepts sit: a similarity-weighted average, anchored beside the best match for new stars (`place()` in `src/data/embeddings.js`). New concepts, uploaded images, search probes and every sample along a fusion path use this idea.
-
-### LLM Lab
-
-**Model.** [Qwen3-0.6B-Base](https://huggingface.co/Qwen/Qwen3-0.6B-Base) (Apache-2.0): 28 layers, 16 heads, hidden size 1,024, run with PyTorch and Hugging Face Transformers in float32. The model id is a parameter (`--model`) of every script.
-
-> **Why not the Qwen 3.8 27B already on this machine?** Ollama stores it as 4-bit quantised MLX tensors (`nvfp4`), which PyTorch and Transformers cannot load; at full precision its weights are about 54 GB, more than this machine's 48 GB of memory; and 48 of its 64 layers use a linear state-space mixer that has no attention weights to show. A small standard transformer from the same family shows every requested feature in every layer.
-
-**What is recorded** (`pipeline/llm_trace.py`), for a handful of sentences:
-
-- the input embeddings and the residual-stream state after every layer (29 states per token). Transformers reports the last state *after* the final norm; a hook captures it before, so all 29 are comparable;
-- attention weights for all 28 x 16 heads;
-- the logit lens: the model's own read-out (final norm, then unembedding) applied to every layer, keeping the top five next tokens and the probability of the token that really follows;
-- cosine similarity between all tokens at every layer, computed in the 1,024-dimensional space.
-
-**One projection for everything.** A single 3 x 1,024 matrix (the top principal directions of all layers stacked, each layer first centred and scaled so that no layer dominates) places every token at every layer and in every sentence. The axes never rotate between layers. Two views use that same matrix: *layer-normalised* (each layer centred and scaled as a whole) and *raw* (no per-layer adjustment, so the drift and growth of the residual stream is visible). The share of variance the three axes explain is printed in the lab (24 to 54% for the six examples). Positions between whole layers are linear interpolation for animation only, and the lab says so.
-
-**Checked, not assumed** (`pipeline/check_llm.py` and the browser test): state 0 equals the embedding lookup; attention rows sum to 1 and never look ahead; the lens at the last layer reproduces the model's logits (max difference 4e-5); the same token id is identical at layer 0 in any sentence; identical prefixes give identical states at every layer.
-
-**What it shows.** In "river bank" versus two money "bank"s, the money senses never fall below cosine 0.87 at any layer, while the river sense falls to 0.53 at layer 9 and recovers to about 0.8 by the last layer. "The capital of Japan is" only becomes "Tokyo" at layer 24 of 28. In a repeated colour list, layer 4 head 11 puts 71% of its attention on the token that followed the previous occurrence. From layer 3 to layer 27 the first token of every sentence has a norm of about 6,500 to 7,000 (other tokens: about 15 at layer 3 rising to 590 at layer 27; at the last layer the first token is ordinary again), so it is left out of the axis fit and drawn at the edge while off-scale. These figures are asserted over all layers in `build_llm.py`, so the example notes cannot drift from the data.
-
-Trace files (`data/llm/*.nst`) are a small container: a JSON header followed by typed arrays (positions, cosines as int16, attention as uint8, lens probabilities).
-
-### Data files (`data/`, written by `pipeline/build.py`)
-
-| File | Contents |
-|---|---|
-| `universe.json` | model ids, prompt templates, categories, labels, per-item category, atlas layout, layer purity, measured stats |
-| `embeddings.f32` | N x 512 float32, unit length, per-modality mean removed |
-| `means.f32` | text mean and image mean (2 x 512), applied to live queries in the browser |
-| `layout_umap.f32`, `layout_pca.f32` | N x 3 positions, same scale, UMAP Procrustes-aligned to PCA |
-| `layers.f32` | 13 x N_text x 3: one layout per text-encoder layer, each aligned to the next |
-| `knn.u16` | N x 16 true nearest neighbours in 512-d |
-| `trust_umap.f32`, `trust_pca.f32` | per item: share of its 16 true neighbours that are also its 16 nearest in the layout |
-| `atlas_0.webp`, `images/*.webp` | texture atlas of 128 px tiles, and 384 px previews |
-| `credits.json` | title, author, licence and source page of every image |
+- `pipeline/llm_trace.py` runs the model and records everything the tower needs.
+- `pipeline/build_llm.py` writes the example files. It stops with an error if any story caption is not true.
+- `pipeline/check_llm.py` checks the recorded numbers against the model (list below).
+- `pipeline/llm_server.py` is the optional local server: `POST /api/trace` for your own sentence, `POST /api/intervene` to remove a head.
+- `src/lab/tower.js` draws the tower. `src/lab/towerView.js` handles the camera, input and the on-screen controls. `src/lab/trace.js` reads the files.
+- The example files are small: all 19 together are 2.5 MB, the largest is 286 kB.
 
 ## Where the computer graphics is
 
-| CS460 topic | In NeuroScape | File |
+| CS460 topic | In the tower | File |
 |---|---|---|
-| 3D transformations | instance matrices composed from translation, quaternion rotation and scale; Procrustes-aligned layouts | `src/scene/planets.js`, `pipeline/build.py` |
-| Camera and projection | orbit / fly / animated travel rig; perspective size attenuation written by hand in the point shader; labels placed by projecting to NDC | `src/interact/cameraRig.js`, `src/shaders/point.glsl.js`, `src/scene/labels.js` |
-| Lighting and materials | hand-written ambient + Lambert + Blinn-Phong + Fresnel rim, lit by a point light at the selection; emissive sun with limb darkening | `src/shaders/planet.glsl.js` |
-| Texture mapping | image atlas with per-instance UV rectangles on camera-facing quads; canvas-backed atlas for uploads; procedural skybox | `src/scene/imageCloud.js`, `src/shaders/image.glsl.js`, `src/shaders/env.glsl.js` |
-| Custom shaders (GLSL) | points, billboards, planets, sun, energy flow along tubes, nebulae, skybox, shockwave | `src/shaders/` |
-| Geometry manipulation | tubes built vertex by vertex with parallel-transport frames, rewritten every frame while the layout morphs; growing buffers for new items | `src/scene/tube.js`, `src/scene/connections.js`, `src/scene/fusionPath.js` |
-| Raycasting and picking | ray from the camera, hand-written ray-to-point distance test with a pixel tolerance converted to world units | `src/interact/picker.js` |
-| Animation and interpolation | attribute morphing, quaternion slerp for the camera, vector slerp for fusion, Bezier and Catmull-Rom paths, eased uniforms | `src/scene/universe.js`, `src/interact/cameraRig.js`, `src/scene/fusionPath.js` |
-| Level of detail | points far away, lit spheres near the camera or the selection | `src/scene/planets.js` |
-| Animated data-driven geometry | token trajectories as tubes with straight segments between real layer positions and a marker at the current layer; attention as arcs whose thickness is the attention weight; spheres sized to stay constant on screen | `src/lab/tokenScene.js` |
-| Post-processing | bloom through `EffectComposer` | `src/core/renderer.js` |
+| 3D transformations | One instance matrix per ball and per floor plate (translate and scale). The layout itself is a mapping from (word, floor, sentence) to x, y, z. | `src/lab/tower.js` |
+| Camera and projection | The camera is fitted by projecting the 8 corners of a box by hand with the camera's own basis and field of view, then moving until they fit the free screen area. Floor travel moves the camera and its orbit centre together, so your viewing angle is kept. A 28° lens keeps the columns nearly parallel. | `src/lab/towerView.js`, `src/interact/cameraRig.js` |
+| Lighting and materials | Balls are lit by hand: ambient + Lambert + Blinn-Phong + Fresnel rim, plus emitted light that is linear in the data value. | `src/shaders/tower.glsl.js` |
+| Custom shaders (GLSL) | Floor plates (anti-aliased grid from screen-space derivatives, bright edge, current floor highlighted, far floors faded), balls, columns, rings, and a height cut that hides floors instead of dimming them. | `src/shaders/tower.glsl.js` |
+| Geometry manipulation | Columns, attention arcs and bridges are tubes built vertex by vertex (rings swept along a curve with parallel-transport frames). Radius is set per tube from the data. Arcs are quadratic Bezier curves. | `src/scene/tube.js`, `src/lab/tower.js` |
+| Raycasting and picking | Balls: a ray from the camera and a hand-written ray-to-point distance test, returning (word, floor). Arcs: their sample points are projected to the screen and the click is tested against the polyline. Hidden balls cannot be picked. | `src/interact/picker.js`, `src/lab/towerView.js` |
+| Animation and interpolation | Eased floor travel, quaternion slerp for camera flights, eased field of view, pulses that travel along arcs in the shader. | `src/lab/towerView.js`, `src/interact/cameraRig.js`, `src/shaders/flow.glsl.js` |
+| Instancing and performance | All balls are one instanced draw call, all floors another. Geometry is rebuilt only when something changes. 60 fps with three towers. | `src/lab/tower.js` |
+| Text in 3D | Labels are placed by projecting world positions to the screen and are sized in world units, so they grow and shrink like objects in the scene. | `src/scene/labels.js` |
+| Post-processing | Bloom through `EffectComposer`. | `src/core/renderer.js` |
 
-## What we measured
+The concept map adds: a point cloud with hand-written size attenuation, one "morph" mechanism for all layout changes, lit planets, a texture atlas on camera-facing quads, a procedural skybox, and fly mode. See `src/scene/` and `src/shaders/`.
 
-Full details and the decisions they led to are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
+## What we checked
 
-- With a three-template prompt ensemble and mean-centring, CLIP's text clusters are as clean as a dedicated sentence model (10-NN category purity 0.61 against 0.60 for MiniLM).
-- Raw CLIP keeps text and images on two separate islands (no image had a text neighbour). Centring each modality lets them be compared: an image's own label is its nearest concept for 78% of the 612 images and within the top five for 96% (74% and 96% before centring).
-- UMAP keeps 29% of each item's 16 true neighbours; PCA keeps 7%. The Honesty view shows this directly.
-- Half-precision weights in the browser reproduce the offline text vectors exactly (cosine 1.000; 0.99 for images, where resizing differs). The 8-bit weights reach only 0.93 in the browser, so they are opt-in.
-- The end-of-text token goes from knowing only phrase length at layer 0 (purity 0.08) to structured by layer 9 (0.65).
-- LLM Lab: all extraction invariants hold, and 24 browser checks pass (slider blending, picking, trajectories, attention sums and causality, logit lens, live tracing through the server), again at 60 fps.
-- Automated test in headless Chrome (drivers in `tools/tests/`): 25 interaction checks pass (real mouse and keyboard events), the JavaScript similarity code reproduces the pipeline's stored neighbours, picking returns the intended item for 391 of 406 probes (the other 15 hit an item in front of it, none miss), and the scene holds 60 fps at device pixel ratio 2 on an Apple M4 Max.
+`pipeline/check_llm.py` stops with an error if any of these is false:
 
-## Rebuilding the data
+- State 0 is exactly the embedding lookup. There are 29 states per word.
+- Every attention row sums to 1 and never looks at a later word. The average over heads is still a distribution.
+- The guess read at the top floor equals the model's real output (largest difference 4e-5).
+- The same word is identical at floor 0 in any sentence. Identical beginnings give identical states on every floor.
+- "Change" equals 1 − cosine of the two states, recomputed a second way. The scale is the largest angle among non-first words. No such word is clipped. The first word turns less than 1° per floor on floors 4 to 26.
+- The model has 16 heads of width 128, so 2,048 numbers before they are mapped back to 1,024, with no bias. These sizes are read from the loaded model, not assumed.
+- The attention output is exactly the sum of the 16 heads' parts. Removing a head removes exactly its part and nothing else. Floors below it are identical bit for bit.
 
-Requires [uv](https://docs.astral.sh/uv/). The first run downloads the CLIP weights (about 600 MB).
+Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **134 checks** pass (80 for the tower, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max.
+
+Earlier measurements for the concept map are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
+
+## Rebuild the data
+
+Needs [uv](https://docs.astral.sh/uv/).
 
 ```sh
 cd pipeline
 uv sync
-uv run python spike.py          # optional: the day-1 measurements
-uv run python fetch_images.py   # CC0 images from Wikimedia Commons, filtered by CLIP (slow, polite)
-uv run python build.py          # embeddings, layouts, layers, neighbours, atlas -> ../data
-uv run python validate.py       # checks ../data against the contract
+uv run python check_llm.py      # the checks above (downloads the model, 1.2 GB)
+uv run python build_llm.py      # the six examples and their recorded removals -> ../data/llm
+uv run python llm_server.py     # the site plus the live model, on http://127.0.0.1:8000
 
-uv run python check_llm.py      # LLM Lab: invariants and measurements (downloads Qwen3-0.6B-Base, 1.2 GB)
-uv run python build_llm.py      # LLM Lab: recorded example traces -> ../data/llm
-uv run python llm_server.py     # the site plus live tracing, on http://127.0.0.1:8000
+uv run python fetch_images.py   # concept map: CC0 photos from Wikimedia Commons (slow)
+uv run python build.py          # concept map: embeddings, layouts, neighbours, atlas -> ../data
+uv run python validate.py       # concept map: checks ../data
 ```
 
-Then open `tools/parity.html` through the local server to confirm the browser model agrees with the pipeline.
-
-Browser tests (they drive an installed Chrome with real mouse and keyboard events; start `llm_server.py` first):
+Run the browser tests (start `llm_server.py` first):
 
 ```sh
 cd tools/tests && npm install && npm test
 ```
 
-To change the vocabulary, edit `pipeline/concepts/*.txt` (one concept per line) and rebuild.
+Retake a report figure: `node shot.mjs "?trace=capital" ../../report/figures/tower.png 4800`
 
-## Limits, stated plainly
+## Limits
 
-- A 3D layout of 512 dimensions is an approximation. Distances on screen are suggestive, not exact; the panel and the Honesty view show the real neighbours.
-- The vocabulary is a curated list, not a sample of the model's knowledge. Categories and colours are ours, not CLIP's.
-- Fusion retrieves the nearest existing concepts to a blended vector. It does not generate new concepts, and for some pairs the result follows spelling more than meaning.
-- Pictures exist for about 200 concrete concepts. A concept with no close picture shows none.
-- The first semantic search needs a large download. Phones are not a target.
-- LLM Lab: the three axes carry between a quarter and a half of the variance, so the picture is a partial view; similarities in the panel are the reliable numbers. Each trace gets its own axes, so positions are comparable within a trace, not between traces. The logit lens reads layers the model was never trained to be read at, so early rows are rough. The model is small (0.6B); a larger one may behave differently.
-- The older CLIP "Layers" mode fits a separate UMAP for each layer (aligned afterwards), so its axes are not fixed across layers the way the LLM Lab's are.
-- Not built: WebXR (no headset to test with) and analogy arithmetic. Both were stretch goals.
+- The tower shows one small model on short sentences (at most 24 word pieces each, at most 4 sentences).
+- Without the local server you can only see what was recorded.
+- Tested in Chrome on a laptop. Phones are not a target.
+- In the concept map, a 3D picture of 512 dimensions is only an approximation. The Honesty view shows where it is wrong.
+- The report (`report/report.tex`) has not been compiled on this machine.
+
+## Team and AI use
+
+- **Who did what:** _to be written by the team._
+- **Use of AI tools:** _to be written by the team._ Source files that were written with AI assistance say so in a comment at the top.
 
 ## Credits
 
-Libraries, the model, every image, references and how AI tools were used: [`ATTRIBUTION.md`](ATTRIBUTION.md). Code licence: MIT ([`LICENSE`](LICENSE)). The original proposal page is kept in [`proposal/`](proposal/).
+Libraries, models, every image and references: [`ATTRIBUTION.md`](ATTRIBUTION.md). Code licence: MIT ([`LICENSE`](LICENSE)). Presenter notes in plain language: [`docs/NOTES.md`](docs/NOTES.md). The original proposal page is kept in [`proposal/`](proposal/).

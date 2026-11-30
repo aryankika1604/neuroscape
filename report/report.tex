@@ -2,6 +2,7 @@
 % DRAFT written with AI assistance (Claude Code). The team must review it, put it
 % in their own words where needed, and fill in every \todo before submitting.
 % Compile with pdflatex (for example on Overleaf). Figures are in figures/.
+% This file has not been compiled on the machine it was written on.
 
 \documentclass[11pt]{article}
 \usepackage[margin=1in]{geometry}
@@ -12,7 +13,7 @@
 \usepackage{xcolor}
 \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 
-\title{NeuroScape: An Explorable Universe Inside an AI}
+\title{NeuroScape: Looking Inside AI Models in 3D}
 \author{\todo{Name 1} \and \todo{Name 2} \and \todo{Name 3}\\[2pt]
 CS460 Computer Graphics, UMass Boston, Fall 2026}
 \date{December 17, 2026}
@@ -21,62 +22,77 @@ CS460 Computer Graphics, UMass Boston, Fall 2026}
 \maketitle
 
 \begin{abstract}
-NeuroScape renders the embedding space of a pretrained vision-language model (OpenAI CLIP) as an interactive 3D universe in the browser. About 2{,}200 concepts and 612 photographs are placed by the model's own representations; users fly through them, select a concept to reveal its true nearest neighbours, blend two concepts and ride the path between them, watch structure form across the model's twelve layers, and add their own words and images, which are embedded live in the browser. The site is static: Three.js and custom GLSL shaders do all rendering, and Python is used only to precompute data. A second part, the LLM Lab, shows real activations of a small Qwen language model: token states across its 28 layers in one fixed projection, attention by head, and the logit lens. Live site: \todo{GitHub Pages URL}. Code: \todo{repository URL}.
+NeuroScape is a website that shows what happens inside two pretrained AI models. Its main view, the LLM Lab, draws a small language model (Qwen3-0.6B) reading a sentence as a tower: one floor per layer, one sphere per token per floor. Position is structural only; everything measured is carried by other visual channels, each with a legend: how much a token changed between floors (glow and column thickness), where it looks (attention arcs), what the model would guess at that floor (labels), and how alike the same word is in two sentences (bridges). A viewer can also switch one attention head off and see the changed run in front of a faint copy of the original. A second view, the concept map, lays out 2{,}226 concepts and 612 photographs with OpenAI CLIP. The site is static: three.js~\cite{three} and hand-written GLSL do all rendering, and Python is used only to run the models offline. Every value drawn comes from a real forward pass and is checked by assertions. Live site: \todo{GitHub Pages URL}. Code: \todo{repository URL}.
 \end{abstract}
 
 \section{Motivation}
-Explanations of neural networks usually show an architecture diagram. We wanted to show what a model has \emph{learned}: how it arranges ideas relative to each other. An embedding model maps every phrase or image to a vector, and related inputs get nearby vectors. Those vectors have 512 dimensions, so the graphics problem is to make a faithful, navigable 3D scene out of them, and to be honest about what is lost on the way.
+Explanations of neural networks usually show an architecture diagram, or a scatter plot of activations squeezed into two or three dimensions. Our first version of the LLM Lab was such a scatter plot, and it was hard to follow: positions came from a projection that means nothing to a viewer, several sentences were drawn on top of each other, the layers existed only as a slider, and the explanation lived in side panels of text. We rebuilt it around one idea: \emph{the model's own structure is the scene}. A transformer already has two axes everyone can understand, the position of a word in the sentence and the layer. We use those for position and nothing else, and put the measurements on top. A first-time viewer should be able to read it without a paragraph of text.
 
-\section{System overview}
-\paragraph{Offline pipeline (Python).} A curated vocabulary in 16 categories and a set of CC0 photographs from Wikimedia Commons are embedded with CLIP ViT-B/32. Text uses an ensemble of three prompt templates. Each modality has its mean subtracted (Section~\ref{sec:eval}). Text embeddings are reduced to 3D with PCA and with UMAP; images are projected into those layouts afterwards. We also export one layout per text-encoder layer, the 16 true nearest neighbours of every item, a per-item ``trust'' score for each layout, and a texture atlas.
+\section{The tower}
+\paragraph{Position is structural.} The $x$ coordinate of a sphere is where its token is written in the sentence (pieces of one word, such as ``fish'' and ``erman'', sit together); $y$ is the layer, from floor 0 (the input embeddings) to floor 28 (the output); $z$ is which sentence. No measured quantity is hidden in a position.
 
-\paragraph{Browser (JavaScript, Three.js, GLSL).} The page loads the exported typed arrays and renders them. There is no server. Cosine similarity is always computed in the full 512 dimensions in JavaScript; 3D positions are used only for drawing. For new input, CLIP itself runs in a Web Worker through transformers.js.
-
-\section{Graphics implementation}
-
-\subsection{Points, perspective and the morph mechanism}
-All items are drawn in one \texttt{THREE.Points} call with a custom shader. Each vertex carries two positions $a$ and $b$ and the shader draws $\mathrm{mix}(a, b, t)$. One uniform therefore animates the whole universe between any two layouts. The ``big bang'' intro, the UMAP/PCA switch, the layer slider and the semantic lens are all this mechanism with different targets. Layouts are aligned beforehand with orthogonal Procrustes so that a morph is not an arbitrary rotation.
-
-Point size is attenuated by hand: a world-space size $s$ at view depth $z$ covers $s \cdot h / (2 \tan(\mathrm{fov}/2)) / z$ pixels, where $h$ is the viewport height in pixels. The same factor is reused by the picker.
-
-\subsection{Picking}
-Picking is implemented by ray casting without relying on a library intersection test. A ray is built from the camera through the cursor. For every item we compute the perpendicular distance from its centre to the ray, $d^2 = \lVert v \rVert^2 - (v \cdot \hat{r})^2$. A point sprite has no physical size, so its tolerance is a fixed number of pixels converted to world units at that depth; billboards and spheres use their real radius. The best candidate minimises distance to the ray with a small preference for nearer items.
-
-\subsection{Lighting, materials and level of detail}
-When a concept is selected it becomes a ``sun'' and the scene's point light. Its nearest neighbours, and any concept close to the camera, are promoted from points to an \texttt{InstancedMesh} of icospheres. Their material is written by hand: ambient, Lambert diffuse, Blinn--Phong specular, a Fresnel rim, and distance attenuation, over a procedural albedo made of latitude bands warped by value noise. Each planet spins about its own axis using an axis-angle quaternion composed into its instance matrix.
-
-\subsection{Generated geometry}
-Connections from the selection to its neighbours and the fusion path are tubes built vertex by vertex. A ring of vertices is swept along a sampled curve using parallel-transport frames (the previous normal is projected onto the plane perpendicular to the new tangent), and written directly into preallocated buffers, so the tubes can be rebuilt every frame while the layout morphs. A fragment shader sends pulses along the tube's $u$ coordinate; thickness and brightness follow cosine similarity.
-
-\subsection{Texture mapping}
-Photographs are camera-facing quads: one instanced quad whose corners are offset in view space, textured from an atlas through a per-instance UV rectangle. Uploaded images are painted into a second, canvas-backed atlas. The skybox is procedural (hashed stars and a noise-thickened galactic band) and is drawn at depth 1 using only the rotation part of the view matrix.
-
-\subsection{Camera}
-The camera has three behaviours: orbit, free flight with damped velocity, and animated travel. Travel moves the position along a quadratic B\'ezier curve, interpolates orientation with quaternion slerp from the current view to the final look-at, and widens the field of view mid-flight. During a fusion ride the camera chases a pose placed behind and above a probe moving along the path.
-
-\section{Features}
+\paragraph{One visual channel per quantity.}
 \begin{itemize}
-\item \textbf{Explore and search.} Select a concept to see its true neighbours with similarities. Any typed phrase can be embedded in the browser and located.
-\item \textbf{Concept fusion.} Two vectors are blended with spherical interpolation, $z(\alpha) = \frac{\sin((1-\alpha)\Omega)}{\sin\Omega} z_1 + \frac{\sin(\alpha\Omega)}{\sin\Omega} z_2$. Each blend is placed in 3D at the similarity-weighted average of its nearest concepts, so the path bends through the regions the blend resembles. The endpoints are excluded from retrieval, otherwise the answer is always the endpoints themselves.
-\item \textbf{Layers.} A slider scrubs through the text encoder's layers; points move continuously between per-layer layouts.
-\item \textbf{Semantic lens.} Two phrases define a direction; every concept is projected onto it and the universe re-sorts along that axis.
-\item \textbf{Honesty view.} Points are coloured by the share of their true neighbours that the 3D layout preserved.
-\item \textbf{Growing the universe.} New phrases and dropped images are embedded locally, placed among their neighbours with a shockwave, and remembered in the browser.
+\item \textbf{Glow of a sphere and thickness of the column below it:} how far the token's 1{,}024-dimensional state turned since the floor below, $\theta = \arccos(\hat h_{l} \cdot \hat h_{l-1})$. Measured on our examples, the step from floor 0 to 1 is about $80$--$90^\circ$, a typical later step is about $20^\circ$ and the largest is between $35^\circ$ and $60^\circ$ depending on the sentence. Shown as an angle, one linear scale from $0^\circ$ to the largest value in the trace (about $91^\circ$) displays both ranges with no clipping.
+\item \textbf{Arcs on the current floor:} the attention of the selected token. Thickness is linear in the attention weight; a pulse travels from the token looked at to the token looking. By default the weights are the mean over the 16 heads, and the legend says so; one head can be picked.
+\item \textbf{Labels beside the last token:} the logit lens~\cite{lens}, that is, the model's own read-out applied to every floor: the top next-token guess and its probability. Label opacity is the probability. The top floor is the model's real output and is boxed.
+\item \textbf{Bridges between towers:} when sentences are compared, the same token in two sentences is joined on every floor by a tube whose radius and brightness are the cosine similarity of the two states.
 \end{itemize}
+Because brightness already means ``change'', selection and hover are drawn as rings, and floors that must be hidden are cut away rather than dimmed.
 
-\section{LLM Lab: inside a language model}
-The universe shows where a model puts its final representations. The LLM Lab shows how a causal language model builds them. We run Qwen3-0.6B-Base (28 layers, 16 heads, hidden size 1{,}024) with PyTorch and record, for a few sentences, the input embeddings and the residual-stream state after every layer, all attention weights, and the logit lens: the model's own read-out (final norm and unembedding) applied at every layer.
-
-\paragraph{One projection.} A layer slider is only meaningful if the coordinate system does not change underneath it. We fit a single $3 \times 1024$ matrix on all layers stacked together (each layer first centred and scaled so none dominates) and use it for every layer and sentence, so the axes never rotate. Tokens are lit, instanced spheres; a token's trajectory is a tube with straight segments between its real positions at each layer; attention from the selected token is drawn as arcs whose thickness is the attention weight. Positions between whole layers are interpolation for animation only. Similarity shown in the interface is always the cosine in 1{,}024 dimensions.
-
-\paragraph{Verified against the model.} State 0 equals the embedding lookup; attention rows sum to one and never look ahead; the logit lens at the last layer reproduces the model's logits (maximum difference $4 \times 10^{-5}$); the same token is identical at layer 0 in any sentence; identical prefixes give identical states at every layer. One detail mattered: the library reports the last hidden state after the final normalisation, which would be normalised twice by the lens, so we capture it before.
-
-\paragraph{What it shows.} The word ``bank'' ending a river sentence and two money sentences is one point at the input; at layer 9 the river sense is at cosine 0.53 from the money senses, which never fall below 0.87 with each other. ``The capital of Japan is'' only becomes ``Tokyo'' at layer 24. In a repeated list of colours, layer 4 head 11 puts 71\% of its attention on the token that followed the previous occurrence, an induction-style head. The example sentences are recorded runs shipped as static files; an optional local server traces any typed sentences live.
+\paragraph{Outliers are shown, not hidden.} The first token of a sentence is a known outlier in this model: its norm grows to about 6{,}500 and its direction then stops changing (under $1^\circ$ per floor on floors 4--26). It is drawn with its true values but left out when the scale is chosen, and the legend says so. From floor 4 upward, between about half and nine tenths of the averaged attention of the last token goes to that first token, so the thickest arc usually points at the first word. We draw this as it is.
 
 \begin{figure}[h]\centering
-\includegraphics[width=0.49\linewidth]{figures/lab.png}\hfill
-\includegraphics[width=0.49\linewidth]{figures/lab-lens.png}
-\caption{LLM Lab. Left: three occurrences of ``bank'' at layer 12 with their trajectories. Right: the logit-lens table for ``The capital of Japan is''.}
+\includegraphics[width=0.49\linewidth]{figures/tower.png}\hfill
+\includegraphics[width=0.49\linewidth]{figures/tower-floor.png}
+\caption{The tower for ``The capital of Japan is''. Left: the whole tower with the guess beside every floor. Right: floor 24, where ``Tokyo'' first becomes the top guess, with attention arcs and the token drawer.}
+\end{figure}
+
+\section{Graphics implementation, by course topic}
+
+\subsection{Transformations and instancing}
+All spheres are one \texttt{InstancedMesh}, and all floor plates another. Each instance matrix is composed from a translation and a scale; per-instance attributes carry the colour and the data value. The layout is a function from (token, floor, sentence) to a point, so the same function places spheres, columns, labels, picking targets and arc end points. Geometry is rebuilt only when the trace, the set of towers or the selection changes, not every frame.
+
+\subsection{Camera and projection}
+The camera pose is \emph{fitted}. For a requested view direction we project the eight corners of a bounding box by hand, using the camera's own basis vectors and field of view, and correct the distance and aim until the projected box fills the part of the screen that the controls leave free. Perspective makes the near side of the box larger, so this is done iteratively. Moving between floors translates the camera and its orbit centre by the same amount, which keeps whatever viewing angle the user has chosen and lets orbiting continue during travel. Longer flights interpolate orientation with quaternion slerp. The tower uses a $28^\circ$ field of view (the concept map uses $55^\circ$) so that columns stay nearly parallel; the rig eases the field of view during a flight. Text labels are placed by projecting world positions to normalised device coordinates and are sized in world units with the same projection scale the point shader uses, so they behave like objects in the scene.
+
+\subsection{Lighting, materials and shaders}
+All tower materials are hand-written GLSL. The sphere shader uses ambient, Lambert diffuse, Blinn--Phong specular and a Fresnel rim, lit by a head light, on a deliberately dark surface; on top of that it emits light that is linear in the data value, so the emitted light is what the eye compares. The floor shader draws an anti-aliased grid from screen-space derivatives, a brighter edge, a highlight on the current floor and a fade for floors far from the viewer. A uniform height range discards fragments outside it, which is how floors are hidden when several towers are viewed close up.
+
+\subsection{Generated geometry}
+Columns, attention arcs and bridges are tubes built vertex by vertex: a ring of vertices is swept along sampled points using parallel-transport frames and written into preallocated buffers~\cite{gortler}. The radius of each tube is set from the data (change, attention weight, or cosine similarity). Arcs are quadratic B\'ezier curves; a fragment shader moves pulses along the tube's $u$ coordinate to show direction.
+
+\subsection{Picking}
+Spheres are picked by ray casting with a hand-written ray-to-point distance test and return a (token, floor) pair. From the overview, neighbouring floors are only a few pixels apart, so the test is checked there as well as close up. Arcs are thin, so they are picked in screen space: their sample points are projected and the click is tested against the resulting polyline. Spheres that are not drawn cannot be picked.
+
+\subsection{Animation}
+Floor travel, the opening and closing of the height range, and the field of view are eased. Nothing between two floors is interpolated in the data: the glide is animation only, and the interface says so.
+
+\section{Data and checks}
+We run Qwen3-0.6B-Base (28 layers, 16 heads, hidden size 1{,}024) with PyTorch and record, per sentence, the state after every layer, all attention weights, the logit lens and the cosine similarities between tokens. A script asserts, against real forward passes, that: state 0 equals the embedding lookup; attention rows sum to one and never look ahead; the lens at the last layer reproduces the model's logits (maximum difference $4 \times 10^{-5}$); identical prefixes give identical states at every layer; the stored change equals $1 - \cos$ recomputed independently; and the scale clips no non-first token. One detail mattered: the library reports the last hidden state after the final normalisation, so we capture it before.
+
+Each example has a short ``story'' of at most four captions of at most twelve words. Every claim in a caption is an assertion in the build script, so a caption cannot say something the model did not do. One caption is deliberately unflattering: for ``The dog near the trees'' the model briefly guesses ``are'' at floor 18 before settling on ``is'' from floor 25.
+
+\section{Comparing sentences and removing a head}
+\paragraph{Compare.} Each sentence of an example gets its own tower, side by side. In the ``bank'' example the bridge from the river sense to the money senses is full at floor 0, thinnest at floor 9 (cosine 0.53) and partly recovers (about 0.8), while the bridge between the two money senses never falls below 0.87.
+
+\paragraph{Interventions.} The viewer can switch one attention head off and re-run the model. We read the head geometry from the loaded model instead of assuming it: 16 heads of width 128 give 2{,}048 values that an output projection without bias maps back to 1{,}024. The attention output is therefore exactly the sum of the heads' contributions~\cite{circuits}, and zeroing one head's slice removes exactly its contribution; both facts are asserted, as is the fact that states below the changed layer are identical bit for bit. In the scene the changed run is the tower and the untouched run is a darker copy behind it from that floor up, with bridges showing how much each state moved. For the static site we record, per example, the head whose removal lowers the answer most and the one that raises it most, found by trying all 448 heads. Results are shown as they are: removing layer 1 head 4 takes ``Tokyo'' from 47\% to 0\%, while removing layer 4 head 11, which attends from the last ``blue'' to the earlier ``green'' with weight 0.71 (an induction-style head~\cite{induction}), only lowers ``green'' from 75\% to 72\%.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\linewidth]{figures/tower-compare.png}\hfill
+\includegraphics[width=0.49\linewidth]{figures/tower-removed.png}
+\caption{Left: three sentences ending in ``bank'' at floor 9, with bridges between the three tokens. Right: ``The capital of Japan is'' with layer 1 head 4 switched off; the untouched run stands behind as a faint copy and the original guesses appear as ``was \ldots''.}
+\end{figure}
+
+\section{The concept map}
+The second view lays out a curated vocabulary in 16 categories and a set of CC0 photographs, embedded with CLIP ViT-B/32~\cite{clip} and laid out in 3D with UMAP~\cite{umap} after removing each modality's mean~\cite{gap}. All items are drawn as one point cloud with a custom shader; each vertex carries two positions and the shader draws their mix, so one uniform animates between any two layouts. Selecting a concept turns its true neighbours into lit spheres joined by generated tubes. Photographs are camera-facing quads textured from an atlas. Two concepts can be blended by spherical interpolation and the camera can ride the path. An ``honesty'' view colours each point by how many of its true neighbours the 3D layout kept. New phrases and images are embedded in the browser by CLIP running in a Web Worker through transformers.js~\cite{tjs}.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\linewidth]{figures/overview.png}\hfill
+\includegraphics[width=0.49\linewidth]{figures/selection.png}\\[4pt]
+\includegraphics[width=0.49\linewidth]{figures/fusion.png}\hfill
+\includegraphics[width=0.49\linewidth]{figures/honesty.png}
+\caption{The concept map. Top: the whole map, and a selected concept with its neighbours. Bottom: a fusion path between two concepts, and the honesty view under PCA.}
 \end{figure}
 
 \section{Evaluation}\label{sec:eval}
@@ -85,49 +101,42 @@ The universe shows where a model puts its final representations. The LLM Lab sho
 \toprule
 Measurement & Value \\
 \midrule
-10-NN category purity, CLIP raw labels & 0.48 \\
-10-NN category purity, CLIP ensemble + centring & 0.61 \\
-10-NN category purity, MiniLM baseline & 0.60 \\
-Images whose nearest text is their own label, raw / centred & 74\% / 78\% \\
-True neighbours preserved in 3D, UMAP / PCA & 29\% / 7\% \\
-Browser vs.\ pipeline cosine, 8-bit / half-precision weights & 0.93 / 1.00 \\
-Picking: intended item returned (rest hit an item in front) & 391 of 406 probes \\
-Frame rate at device pixel ratio 2 (Apple M4 Max) & 60 fps \\
-LLM Lab: logit lens at last layer vs.\ model logits, max.\ difference & $4 \times 10^{-5}$ \\
-LLM Lab: variance explained by the shared 3-D axes & 24--54\% \\
+Logit lens at the last layer vs.\ model logits, max.\ difference & $4 \times 10^{-5}$ \\
+Change, floor 0 to 1 (non-first tokens, ``bank'' sentence) & 81--90$^\circ$ \\
+Change, later floors, largest (same sentence) & 49$^\circ$ \\
+First token, largest change per floor on floors 4--26 & under 1$^\circ$ \\
+Averaged attention of the last token to the first token, floors 4--28 & 0.46--0.87 \\
+Browser checks passing (tower / earlier view / concept map) & 80 / 28 / 26 \\
+Frame rate with three towers, device pixel ratio 2 (Apple M4 Max) & 60 fps \\
+Recorded example files (19) & 2.5 MB in total \\
+\midrule
+Concept map: 10-NN category purity, CLIP ensemble + centring & 0.61 \\
+Concept map: true neighbours preserved in 3D, UMAP / PCA & 29\% / 7\% \\
+Concept map: browser vs.\ pipeline cosine, half-precision weights & 1.00 \\
 \bottomrule
 \end{tabular}
-\caption{Measured results. Purity is the share of an item's ten nearest neighbours that share its category (chance is 0.06).}
+\caption{Measured results. The browser checks drive an installed Chrome with real mouse, wheel and keyboard events.}
 \end{table}
 
-Three findings shaped the design. First, raw CLIP keeps text and images in two separate regions: before centring, no image had a text item among its ten nearest neighbours. Subtracting each modality's mean makes the two comparable, and we lay out images by projecting them into the text layout. Second, PCA is a poor map of this space (three components explain under 9\% of the variance), which is why UMAP is the default and why the Honesty view exists. Third, the 8-bit model weights we planned to use in the browser did not reproduce the offline vectors, so the app uses half-precision weights.
-
-The model also reads spelling: a lens from ``desert'' surfaces ``dessert'', and ``dog'' is close to ``hot dog''. We left these visible because they are true of the model.
-
-\begin{figure}[h]\centering
-\includegraphics[width=0.49\linewidth]{figures/overview.png}\hfill
-\includegraphics[width=0.49\linewidth]{figures/selection.png}\\[4pt]
-\includegraphics[width=0.49\linewidth]{figures/fusion.png}\hfill
-\includegraphics[width=0.49\linewidth]{figures/honesty.png}
-\caption{Top: the universe, and a selected concept with its neighbours as lit planets. Bottom: a fusion path between two concepts, and the Honesty view under PCA.}
-\end{figure}
-
 \section{Limitations}
-A 3D layout of 512 dimensions is an approximation, and on-screen distance should not be read as similarity. The vocabulary and categories are our own curation. Fusion retrieves existing concepts near a blended vector; it does not generate new ones. The first semantic search requires a download of about 127~MB. In the LLM Lab the three shared axes carry only a quarter to a half of the variance, each trace has its own axes, and the logit lens reads layers the model was not trained to be read at. The language model is small. We did not build WebXR (no headset was available for testing) or analogy arithmetic.
+The tower shows one small model on short sentences. The logit lens reads layers the model was never trained to be read at, so guesses on low floors are rough. Attention weights show where a token looks, not why the model answers as it does, and an average over heads hides what single heads do. Removing a head tests one head at a time; the model can compensate through others. Without the local server only recorded runs can be shown. The site was tested in Chrome only. In the concept map a 3D layout of 512 dimensions is an approximation. This report has not been compiled by its authors yet: \todo{compile and check figures and references}.
 
 \section{Team contributions}
-\todo{Describe who did what. Be specific.}
+\todo{To be written by the team: who did what. Be specific.}
 
-\section{Use of AI tools and attribution}
-The proposal was drafted with ChatGPT. The implementation plan, the code, the concept lists and the first draft of this report were written by Claude Code (Anthropic) at the team's direction. \todo{State exactly what each team member did: design decisions, review, testing, changes made by hand. This is an academic statement and must be accurate.} The models are OpenAI CLIP ViT-B/32 (MIT), run in the browser through transformers.js (Apache-2.0), and Qwen3-0.6B-Base (Apache-2.0), run with PyTorch; rendering uses three.js (MIT). All photographs are CC0 works from Wikimedia Commons with per-image credits in the repository. The complete list is in \texttt{ATTRIBUTION.md}.
+\section{Use of AI tools}
+\todo{To be written by the team. This is an academic statement and must describe exactly how AI tools were used and what each team member did.}
+
+\section{Attribution}
+Models: Qwen3-0.6B-Base (Apache-2.0), run with PyTorch and Hugging Face Transformers; OpenAI CLIP ViT-B/32 (MIT), run in the browser through transformers.js (Apache-2.0). Rendering uses three.js (MIT). All photographs are CC0 works from Wikimedia Commons with per-image credits in the repository. The complete list is in \texttt{ATTRIBUTION.md}.
 
 \begin{thebibliography}{9}
+\bibitem{lens} nostalgebraist. Interpreting GPT: the logit lens. LessWrong, 2020.
+\bibitem{circuits} N. Elhage et al. A Mathematical Framework for Transformer Circuits. Transformer Circuits Thread, 2021.
+\bibitem{induction} C. Olsson et al. In-context Learning and Induction Heads. Transformer Circuits Thread, 2022.
 \bibitem{clip} A. Radford et al. Learning Transferable Visual Models From Natural Language Supervision. ICML, 2021.
 \bibitem{umap} L. McInnes, J. Healy, J. Melville. UMAP: Uniform Manifold Approximation and Projection for Dimension Reduction. arXiv:1802.03426, 2018.
 \bibitem{gap} W. Liang et al. Mind the Gap: Understanding the Modality Gap in Multi-modal Contrastive Representation Learning. NeurIPS, 2022.
-\bibitem{trust} J. Venna, S. Kaski. Neighborhood Preservation in Nonlinear Projection Methods: An Experimental Study. ICANN, 2001.
-\bibitem{lens} nostalgebraist. Interpreting GPT: the logit lens. LessWrong, 2020.
-\bibitem{induction} C. Olsson et al. In-context Learning and Induction Heads. Transformer Circuits Thread, 2022.
 \bibitem{gortler} S. Gortler. Foundations of 3D Computer Graphics. MIT Press, 2012.
 \bibitem{three} three.js. \url{https://threejs.org}.
 \bibitem{tjs} transformers.js. \url{https://github.com/huggingface/transformers.js}.
