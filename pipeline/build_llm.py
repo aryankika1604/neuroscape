@@ -1,8 +1,9 @@
 """Export the LLM Lab's example traces as static files, so the lab works on a plain
 static host (GitHub Pages) without the Python server.
 
-  ../data/llm/index.json      list of examples
-  ../data/llm/<id>.nst        one trace each (container format: see llm_trace.pack)
+  ../data/llm/index.json             list of examples and their recorded interventions
+  ../data/llm/<id>.nst               one trace each (container format: see llm_trace.pack)
+  ../data/llm/<id>.x<layer>-<head>.nst   the first sentence re-run with one attention head switched off
 
 Every trace is a real forward pass of the model. Each example also carries a "story": at
 most four short captions, each tied to one floor (layer) and one token. Every claim made in
@@ -21,7 +22,10 @@ import json
 import numpy as np
 
 from common import DATA
-from llm_trace import DEFAULT_MODEL, load_llm, run_sentence, trace
+import torch
+
+from common import device
+from llm_trace import DEFAULT_MODEL, intervene, load_llm, next_token_probs, run_sentence, trace, unpack
 
 STORY_MAX_STEPS = 4
 STORY_MAX_WORDS = 12
@@ -149,6 +153,32 @@ def resolve_story(example: dict, runs: list[dict], n_layers: int, n_heads: int) 
     return out
 
 
+def pick_interventions(llm, sentence: str, extra: list[tuple[int, int]]) -> list[dict]:
+    """Which heads to record being switched off, for the site to work without the server.
+
+    Every head of every layer is switched off in turn (one forward pass each) and the
+    probability of the model's original answer is read. Recorded are the head whose removal
+    lowers that probability most, the head whose removal raises it most, and any head an
+    example's story points at. They are chosen by this measurement, not by how they look.
+    """
+    ids = llm.tok(sentence, return_tensors="pt", add_special_tokens=False)["input_ids"].to(device())
+    base = next_token_probs(llm, ids)
+    top = int(base.argmax())
+    effect = []
+    for layer in range(1, llm.n_layers + 1):
+        for head in range(llm.n_heads):
+            effect.append((float(next_token_probs(llm, ids, (layer, head))[top] - base[top]), layer, head))
+    effect.sort()
+    chosen = [(effect[0][1], effect[0][2], "lowers the answer most"), (effect[-1][1], effect[-1][2], "raises the answer most")]
+    chosen += [(layer, head, "the head in the story") for layer, head in extra]
+    out, seen = [], set()
+    for layer, head, why in chosen:
+        if (layer, head) not in seen:
+            seen.add((layer, head))
+            out.append({"layer": layer, "head": head, "why": why})
+    return out
+
+
 def verify(example_id: str, runs: list[dict], llm) -> None:
     """Every figure quoted in a note or a story step (and in the README and report) is asserted
     here over ALL layers, so the text cannot drift away from what the model does."""
@@ -218,6 +248,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.nst"):
         old.unlink()
+    torch.manual_seed(0)
 
     index = []
     for ex in EXAMPLES:
@@ -227,7 +258,21 @@ def main():
         blob = trace(llm, ex["sentences"], ex["title"], ex["note"], ex["focus"], story=story, compare=ex["compare"])
         assert len(blob) < 2_000_000, f"{ex['id']}: {len(blob)} bytes"
         (out / f"{ex['id']}.nst").write_bytes(blob)
-        index.append({"id": ex["id"], "title": ex["title"], "sentences": ex["sentences"], "bytes": len(blob)})
+        # recorded interventions on the first sentence
+        recorded = []
+        heads_in_story = [(s["layer"], s["head"]) for s in story if "head" in s and s["sentence"] == 0]
+        for pick in pick_interventions(llm, ex["sentences"][0], heads_in_story):
+            cut = intervene(llm, ex["sentences"][0], pick["layer"], pick["head"], title=ex["title"])
+            assert len(cut) < 2_000_000
+            meta, arrays = unpack(cut)
+            T = len(runs[0]["ids"])
+            same = arrays["cosRaw"].reshape(llm.n_layers + 1, 2 * T, 2 * T)[:pick["layer"], np.arange(T), T + np.arange(T)]
+            assert (same >= 32766).all(), "an intervention must leave the layers below it untouched"
+            name = f"{ex['id']}.x{pick['layer']}-{pick['head'] + 1}.nst"
+            (out / name).write_bytes(cut)
+            iv = meta["intervention"]
+            recorded.append({"file": name, **pick, "before": iv["before"], "after": iv["after"], "beforeNow": iv["beforeNow"]})
+        index.append({"id": ex["id"], "title": ex["title"], "sentences": ex["sentences"], "bytes": len(blob), "interventions": recorded})
 
         # Summary for a human to read before trusting the notes above.
         print(f"\n== {ex['id']}: {ex['title']}  ({len(blob) / 1e3:.0f} kB)")
@@ -240,6 +285,9 @@ def main():
         for step in story:
             tok = runs[step["sentence"]]["tokens"][step["pos"]]
             print(f"   story  floor {step['layer']:2d}, sentence {step['sentence'] + 1}, {tok!r}: {step['text']}")
+        for r in recorded:
+            print(f"   remove floor {r['layer']:2d} head {r['head'] + 1:2d} ({r['why']}): {r['before']['text']!r} {r['before']['p']:.2f} -> "
+                  f"{r['after']['text']!r} {r['after']['p']:.2f}; original answer now {r['beforeNow']:.2f}")
 
     (out / "index.json").write_text(json.dumps({
         "model": llm.model_id, "nLayers": llm.n_layers, "nHeads": llm.n_heads, "dim": llm.dim, "examples": index,

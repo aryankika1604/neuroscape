@@ -14,7 +14,7 @@ import numpy as np
 import torch
 
 from llm_trace import (DEFAULT_MODEL, FROZEN_DEG, change_degrees, change_matrix, change_summary, cosine_matrices,
-                       final_norm, load_llm, run_sentence, shared_projection, trace, unpack)
+                       final_norm, head_slice, intervene, load_llm, run_sentence, shared_projection, trace, unpack)
 
 errors: list[str] = []
 
@@ -112,6 +112,39 @@ def main():
     check(meta["format"] == 2 and arrays["change"].shape == (L, meta["count"]), "format 2 with a [L, N] change array")
     check(np.allclose(arrays["change"][:, :T], ch, atol=1e-6), "the stored change equals the one checked above")
     check(len(blob) < 2_000_000, f"the file is {len(blob) / 1e3:.0f} kB (limit 2 MB)")
+
+    print("switching one attention head off (tower: remove a head)")
+    layer, head = 4, 10                                     # layer 4, head 11 as the viewer counts them
+    text = "red blue green yellow red blue green yellow red blue"
+    proj, cols = head_slice(llm, layer, head)
+    width = cols.stop - cols.start
+    check(proj.in_features == H * width and proj.bias is None and proj.out_features == D,
+          f"read from the model: {H} heads of width {width} = {proj.in_features} wide before the output projection, no bias")
+    grab = {}
+    hook = proj.register_forward_hook(lambda _m, inp, out: grab.update(x=inp[0].detach().clone(), y=out.detach().clone()))
+    whole = run_sentence(llm, text)
+    hook.remove()
+    with torch.no_grad():                                   # each head's own write, computed from the projection's weights
+        parts = torch.stack([grab["x"][..., k * width:(k + 1) * width] @ proj.weight[:, k * width:(k + 1) * width].T for k in range(H)])
+    check(torch.allclose(parts.sum(0), grab["y"], atol=1e-4), f"the attention output is exactly the sum of the {H} heads' writes")
+    hook = proj.register_forward_hook(lambda _m, _inp, out: grab.update(y2=out.detach().clone()))
+    cut = run_sentence(llm, text, ablate=(layer, head))
+    hook.remove()
+    check(torch.allclose(grab["y2"], grab["y"] - parts[head], atol=1e-4), "switching a head off removes exactly that head's write, nothing else")
+    check(np.array_equal(cut["hidden"][:layer], whole["hidden"][:layer]), f"states below layer {layer} are untouched (bit for bit)")
+    check(np.abs(cut["hidden"][layer:] - whole["hidden"][layer:]).max() > 1e-3, "... and the state changes from that layer up")
+    check(np.allclose(cut["attn"][:layer], whole["attn"][:layer], atol=1e-6), "the head's own attention pattern is still computed and reported")
+    again = run_sentence(llm, text)
+    check(np.array_equal(again["hidden"], whole["hidden"]), "the hook is removed afterwards: the next ordinary run is identical to the first")
+    meta, arrays = unpack(intervene(llm, text, layer, head))
+    iv, n_tok = meta["intervention"], len(whole["ids"])
+    pair = arrays["cosRaw"].reshape(L + 1, 2 * n_tok, 2 * n_tok)[:, np.arange(n_tok), n_tok + np.arange(n_tok)] / 32767
+    check(len(meta["sentences"]) == 2 and meta["sentences"][0]["ids"] == meta["sentences"][1]["ids"] and iv["layer"] == layer and iv["head"] == head,
+          "an intervention trace holds the same sentence twice: with the head removed, then untouched")
+    check(bool((pair[:layer] > 0.9999).all()) and pair[layer:].min() < 0.9999,
+          f"its stored cosines compare the two runs token by token: 1 below layer {layer}, lower above (min {pair[layer:].min():.3f})")
+    print(f"        answer before: {iv['before']['text']!r} {iv['before']['p']:.2f};  with layer {layer} head {head + 1} off: "
+          f"{iv['after']['text']!r} {iv['after']['p']:.2f} (the original answer is now at {iv['beforeNow']:.2f})")
 
     # ------------------------------------------------------------ measurements
     print("\nmeasurements (these chose the viewer's defaults)")

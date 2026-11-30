@@ -385,6 +385,68 @@ await sleep(4200);
 await page.click('#tabs [data-mode=llm]'); await sleep(2600);
 check('"LLM Lab" tab returns to the tower with the same trace', await ev(() => neuroscape.lab.active && neuroscape.lab.kind === 'tower' && neuroscape.lab.tower.scene.group.visible && neuroscape.lab.exampleId === 'bank' && document.body.classList.contains('lab') && Math.abs(neuroscape.camera.fov - 28) < 0.5));
 
+// ------------------------------------------------------------ remove an attention head
+await ev(() => neuroscape.lab.loadExample('repeat')); await sleep(1000);
+const cuts = await ev(() => ({ options: [...document.querySelectorAll('#tw-cut option')].map((o) => o.textContent.trim()), recorded: neuroscape.lab.recorded().map((r) => `${r.layer}-${r.head + 1}`) }));
+check('recorded removals are offered (they work without the server)', cuts.options.length === 4 && cuts.recorded.join() === '2-5,1-4,4-11' && cuts.options[1].startsWith('Floor 2 · head 5 · lowers the answer most'), cuts);
+await page.select('#tw-cut', '0');
+await page.waitForFunction(() => neuroscape.lab.trace.intervention, { timeout: 20000 }); await sleep(1800);
+const cut = await ev(() => {
+  const lab = neuroscape.lab, t = lab.tower, sc = t.scene, tr = lab.trace, iv = tr.intervention, L = tr.L, T = tr.sentence(0).tokens.length, rec = lab.recorded()[0];
+  let cosErr = 0, below = 0; for (const e of sc.bridgeList) { cosErr = Math.max(cosErr, Math.abs(e.cos - tr.cos(e.layer, e.a, e.b))); if (e.layer < iv.layer) below++; }
+  let same = 1; for (let p = 0; p < T; p++) for (let l = 0; l < iv.layer; l++) same = Math.min(same, tr.cos(l, p, T + p));
+  let moved = 1; for (let p = 0; p < T; p++) moved = Math.min(moved, tr.cos(L, p, T + p));
+  // the ghost: the last T * (L + 1 - from) sphere instances, behind the tower and darker
+  const solid = sc.sphereColor.slice(0, 3), ghost = sc.sphereColor.slice((sc.spheres.count - 1) * 3, sc.spheres.count * 3);
+  const note = document.querySelector('#context .row.note')?.textContent.replace(/\s+/g, ' ').trim();
+  const pct = (p) => `${Math.round(p * 100)}%`;
+  return { iv, ghost: sc.ghost, towers: sc.towers, spheres: sc.spheres.count, expectSpheres: T * (L + 1) + T * (L + 1 - iv.layer), picks: sc.space.count, floors: sc.floors.count,
+    ghostZ: sc.towerZ[1] - sc.towerZ[0], dim: ghost[1] / solid[1], bridges: sc.bridgeList.length, expectBridges: T * (L + 1 - iv.layer), cosErr, below, same, moved,
+    note, expectNote: `${pct(rec.before.p)} →`, top: t.guesses[L].text, topIs: tr.lens(L, tr.lastOf(0))[0].p, was: t.was.length, wasBelow: t.was.filter((w) => w.layer < iv.layer).length,
+    wasTop: t.was.find((w) => w.layer === L)?.text, compareOff: document.getElementById('tw-compare').disabled, story: document.getElementById('tw-story').disabled,
+    legend: document.getElementById('twlegend').textContent.includes('Faint = before the head was removed'), floor: t.floor, base: !!lab.base, title: document.getElementById('tw-example').selectedOptions[0].textContent };
+});
+check('removing floor 2 head 5: the changed run is the tower, the untouched run a faint ghost behind it from floor 2 up', cut.iv.layer === 2 && cut.iv.head === 4 && cut.ghost.from === 2 && cut.towers.join() === '0,1'
+  && cut.spheres === cut.expectSpheres && cut.picks === 10 * 29 && cut.floors === 29 && cut.ghostZ < -5 && Math.abs(cut.dim - 0.3) < 0.01 && cut.base && cut.floor >= 2, cut);
+check('bridges join each word to its ghost: full where nothing changed, thinner above the removed head', cut.bridges === cut.expectBridges && cut.cosErr < 1e-9 && cut.below === 0 && cut.same > 0.9999 && cut.moved < 0.99, cut);
+check('one line gives the answer before and after: green 75% -> not green', cut.note.startsWith('Floor 2 · head 5 removed: green 75% →') && cut.note.includes('green now 0%') && cut.note.endsWith('Reset') && cut.top !== 'green 75%' && cut.wasTop === 'was green 75%', cut);
+check('the original guesses are shown as "was ..." only from the removed floor up, where they differ', cut.was > 3 && cut.wasBelow === 0 && cut.legend && cut.compareOff && cut.story, cut);
+await page.screenshot({ path: `${shots}e2e-tower-removed.png` });
+await page.click('#tw-reset'); await sleep(1500);
+check('Reset returns to the untouched model on the same floor', await ev(() => { const lab = neuroscape.lab; return !lab.trace.intervention && !lab.base && lab.tower.scene.towers.join() === '0' && !lab.tower.scene.ghost && lab.tower.floor >= 2 && lab.tower.guesses[28].text === 'green 75%' && !document.querySelector('#context .row.note'); }));
+
+// click an arc, then Delete. The arc is an average of 16 heads, so the head that carries most of it is picked.
+await ev(() => neuroscape.lab.tower.setFloor(4, { animate: false })); await sleep(900);
+const arcAt = await ev(() => { const sc = neuroscape.lab.tower.scene, arc = sc.arcList.find((a) => neuroscape.lab.trace.tokens[a.from].pos === 6), mid = Math.floor(arc.points.length / 6) * 3;
+  const v = neuroscape.camera.position.clone().fromArray(arc.points, mid).project(neuroscape.camera);
+  return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, n: sc.arcList.length }; });
+await page.mouse.click(arcAt.x, arcAt.y); await sleep(500);
+const picked = await ev(() => { const t = neuroscape.lab.tower; return { sel: t.arcSel, head: t.scene.head, ring: t.scene.arcRing.visible, note: document.querySelector('#context .row.note')?.textContent.replace(/\s+/g, ' ').trim(), drawer: document.getElementById('panel').hidden }; });
+check('clicking an arc picks the head that carries most of it (floor 4: head 11, 71%)', picked.sel && picked.sel.head === 10 && picked.sel.layer === 4 && picked.head === 10 && picked.ring && picked.note.startsWith('Head 11 carries 71% of this look') && picked.drawer, picked);
+await page.keyboard.press('Delete');
+await page.waitForFunction(() => neuroscape.lab.trace.intervention, { timeout: 20000 }); await sleep(1500);
+const del = await ev(() => { const iv = neuroscape.lab.trace.intervention; return { layer: iv.layer, head: iv.head, before: iv.before, after: iv.after, note: document.querySelector('#context .row.note').textContent.replace(/\s+/g, ' ').trim() }; });
+check('Delete removes that head; the messy result is shown as it is (green 75% -> green 72%)', del.layer === 4 && del.head === 10 && del.before.text === ' green' && del.after.text === ' green' && del.note.startsWith('Floor 4 · head 11 removed: green 75% → green 72%'), del);
+await page.click('#tw-reset'); await sleep(1300);
+
+// a head that was not recorded goes through the local server
+await ev(() => neuroscape.lab.tower.setHead(2)); await sleep(300);
+const fat = await ev(() => { const sc = neuroscape.lab.tower.scene, arc = sc.arcList.find((a) => !a.self), mid = Math.floor(arc.points.length / 6) * 3;
+  const v = neuroscape.camera.position.clone().fromArray(arc.points, mid).project(neuroscape.camera);
+  return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight }; });
+await page.mouse.click(fat.x, fat.y); await sleep(400);
+await page.click('#tw-remove');
+await page.waitForFunction(() => neuroscape.lab.trace.intervention, { timeout: 60000 }); await sleep(1200);
+const live = await ev(() => { const lab = neuroscape.lab, tr = lab.trace, T = tr.sentence(0).tokens.length; let same = 1; for (let p = 0; p < T; p++) for (let l = 0; l < 4; l++) same = Math.min(same, tr.cos(l, p, T + p));
+  return { iv: tr.intervention, recorded: lab.recorded().some((r) => r.layer === 4 && r.head === 2), same, title: tr.meta.title, sentences: tr.meta.sentences.map((s) => s.text) }; });
+check('POST /api/intervene: any head can be removed live; layers below it are untouched', live.iv.layer === 4 && live.iv.head === 2 && !live.recorded && live.same > 0.9999 && live.sentences[0] === live.sentences[1], live);
+await page.click('#tw-reset'); await sleep(1000);
+// without the server, only the recorded ones are possible, and the page says so
+const noServer = await ev(async () => { const lab = neuroscape.lab, keep = lab.server; lab.server = null; const ok = await lab.removeHead(9, 3); lab.server = keep;
+  return { ok, toast: document.getElementById('toast').textContent, still: !lab.trace.intervention }; });
+check('without the server an unrecorded removal is refused with the list of recorded ones', noServer.ok === false && noServer.still && noServer.toast.includes('floor 2 head 5, floor 1 head 4, floor 4 head 11'), noServer);
+await ev(() => neuroscape.lab.tower.setHead(-1));
+
 // ------------------------------------------------------------ your own sentence, through the local server
 await page.click('#btn-more'); await sleep(150);
 const canType = await ev(() => !document.getElementById('more-text').disabled);
@@ -412,6 +474,12 @@ await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'capital'
 await sleep(1500);
 const link2 = await ev(() => ({ kind: neuroscape.lab.kind, layer: neuroscape.lab.layer }));
 check('deep link ?view=space&layer= still opens the space view', link2.kind === 'space' && Math.abs(link2.layer - 24) < 0.05, link2);
+
+await page.goto(`${BASE}/index.html?trace=capital&cut=1-4`, { waitUntil: 'load' });
+await page.waitForFunction(() => window.neuroscape?.lab?.trace?.intervention, { timeout: 20000 });
+await sleep(1500);
+const link3 = await ev(() => ({ iv: neuroscape.lab.trace.intervention, note: document.querySelector('#context .row.note').textContent.replace(/\s+/g, ' ').trim() }));
+check('deep link ?cut=1-4 opens a recorded removal: Tokyo 47% is gone', link3.iv.layer === 1 && link3.iv.head === 3 && link3.note.startsWith('Floor 1 · head 4 removed: Tokyo 47% → a 14%') && link3.note.includes('Tokyo now 0%'), link3);
 
 console.log(JSON.stringify(results, null, 1));
 console.log('fps on the tower at dpr 2:', fps);

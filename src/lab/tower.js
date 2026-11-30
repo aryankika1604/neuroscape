@@ -16,6 +16,10 @@
 //        hidden dimension (0 = unrelated, 1 = identical)
 // Selection and hover are rings, so that brightness never means anything but data.
 //
+// An intervention trace holds the same sentence twice: re-run with one attention head
+// switched off, and untouched. The changed run is the tower; the untouched one is drawn
+// behind it as a faint "ghost" from the changed floor up, joined to it by bridges.
+//
 // Reuses TubeBatch for all generated tubes and the Picker for ray casting; the floor,
 // sphere, column and ring shaders are in shaders/tower.glsl.js.
 //
@@ -44,6 +48,8 @@ const ARC_GAIN = 0.5;                 // arc radius per unit of attention weight
 export const ARC_MIN = 0.02;          // attention shares below this are not drawn
 
 const BRIDGE_SEG = 8;
+const GHOST_GAP = 13;                 // how far behind the tower its ghost stands
+const GHOST_DIM = 0.3;                // the ghost is the same colour, this much darker
 const BRIDGE_GAIN = 0.5;       // bridge radius when the two states are identical (cosine 1)
 
 const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1.0, 0.72, 0.25), PALE = new THREE.Color(0.86, 0.92, 1.0);
@@ -64,6 +70,8 @@ export class TowerScene {
     this.focus = 0;                 // 0 = overview, 1 = parked at a floor (fades far floors)
     this.selected = -1;             // token index
     this.hovered = null;            // { token, layer } under the pointer
+    this.ghost = null;              // { sentence, from } when the trace is an intervention
+    this.arcFrom = -1;              // source token of the arc the viewer has clicked
     this.head = -1;                 // attention head drawn as arcs; -1 = mean of all heads
     this.arcList = [];              // what the arcs currently show: [{ from, to, w, self }]
     this._arcKey = '';
@@ -115,7 +123,9 @@ export class TowerScene {
     };
     this.selRing = ring(0.72, 0.86, 0.95);       // selection is a ring, never extra brightness:
     this.hoverRing = ring(0.74, 0.8, 0.6);       // brightness is reserved for data
-    this.group.add(this.selRing, this.hoverRing);
+    this.arcRing = ring(0.6, 0.7, 0.95);         // marks the source of the arc that was clicked
+    this.arcRing.material.uniforms.uColor.value.copy(GOLD);
+    this.group.add(this.selRing, this.hoverRing, this.arcRing);
 
     // attention arcs: generated tubes with the flow shader; the pulse runs from source to target
     this.arcs = new TubeBatch(32, ARC_SEG, 6);
@@ -186,7 +196,10 @@ export class TowerScene {
     this.selected = -1;
     this.hovered = null;
     this.head = -1;
-    this.setTowers([0]);
+    this.arcFrom = -1;
+    const iv = trace.meta.intervention;
+    this.ghost = iv ? { sentence: 1, from: iv.layer } : null;
+    this.setTowers(iv ? [0, 1] : [0]);
   }
 
   _dispose() {
@@ -206,6 +219,9 @@ export class TowerScene {
   }
 
   // ------------------------------------------------------------------ layout
+
+  /** True when several different sentences stand side by side (a ghost is not another sentence). */
+  get several() { return this.towers.length > 1 && !this.ghost; }
 
   /** Is this token part of a tower that is currently drawn? */
   shown(i) { return this.towerZ[this.trace.tokens[i].sentence] !== undefined; }
@@ -230,12 +246,15 @@ export class TowerScene {
     this.gap = this.span * 0.6 + 12;                           // distance between two towers
     this.towerZ = [];
     this.towers.forEach((k, j) => { this.towerZ[k] = ((this.towers.length - 1) / 2 - j) * this.gap; });
+    if (this.ghost) { this.towerZ[0] = 0; this.towerZ[this.ghost.sentence] = -GHOST_GAP; }
 
-    let nf = 0, ns = 0, nc = 0;
+    let nf = 0, ns = 0, nc = 0, np = 0;
     for (const k of this.towers) {
+      const ghost = this.ghost?.sentence === k, from = ghost ? this.ghost.from : 0;
       const s = tr.sentence(k), z = this.towerZ[k], w = this.width[k] + 2 * MARGIN;
-      col.set(SENTENCE_COLORS[k % SENTENCE_COLORS.length]);
-      for (let l = 0; l <= L; l++) {
+      // a ghost is the same sentence as the tower in front of it: same colour, darker
+      col.set(SENTENCE_COLORS[(ghost ? 0 : k) % SENTENCE_COLORS.length]).multiplyScalar(ghost ? GHOST_DIM : 1);
+      for (let l = 0; l <= L && !ghost; l++) {
         m4.compose(a.set(this.x0 + this.width[k] / 2, l * DY, z), q0, s3.set(w, 1, DEPTH));
         this.floors.setMatrixAt(nf, m4);
         this.floorInfo.set([l, w, DEPTH], nf * 3);
@@ -244,17 +263,20 @@ export class TowerScene {
       }
       for (let p = 0; p < s.tokens.length; p++) {
         const i = s.start + p;
-        for (let l = 0; l <= L; l++) {
+        for (let l = from; l <= L; l++) {
           this.position(i, l, a);
           m4.compose(a, q0, s3.setScalar(RADIUS));
           this.spheres.setMatrixAt(ns, m4);
           this.sphereColor.set([col.r, col.g, col.b], ns * 3);
           this.sphereGlow[ns] = this._glow(i, l);
-          a.toArray(this.space.cur, ns * 3);
-          this.pickToken[ns] = i;
-          this.pickLayer[ns] = l;
           ns++;
-          if (l > 0) {
+          if (!ghost) {                                        // only the real tower can be picked
+            a.toArray(this.space.cur, np * 3);
+            this.pickToken[np] = i;
+            this.pickLayer[np] = l;
+            np++;
+          }
+          if (l > from) {
             // one straight column from the sphere below to this one
             const c = this._column(i, l);
             this.position(i, l - 1, b);
@@ -272,7 +294,7 @@ export class TowerScene {
     this.spheres.geometry.attributes.aColor.needsUpdate = true;
     this.spheres.geometry.attributes.aGlow.needsUpdate = true;
     this.columns.commit(nc);
-    this.space.count = ns;
+    this.space.count = np;
     this._arcKey = '';
     this._bridgeKey = '';
     this._pickKey = '';
@@ -303,6 +325,10 @@ export class TowerScene {
    */
   bridgePairs() {
     const tr = this.trace, shown = tr.tokens.filter((t) => this.shown(t.index));
+    if (this.ghost) {                                          // tower and ghost: the same position in both runs
+      const s = tr.sentence(0);
+      return s.tokens.map((_, p) => [tr.at(0, p), tr.at(this.ghost.sentence, p)]);
+    }
     const all = [];
     for (let x = 0; x < shown.length; x++) for (let y = x + 1; y < shown.length; y++) {
       if (shown[x].id === shown[y].id && shown[x].sentence !== shown[y].sentence) all.push([shown[x].index, shown[y].index]);
@@ -328,7 +354,7 @@ export class TowerScene {
     let n = 0;
     for (const [i, j] of pairs) {
       const direct = Math.abs(order(i) - order(j)) === 1;      // neighbours: a straight bridge
-      for (let l = 0; l <= L; l++) {
+      for (let l = this.ghost ? this.ghost.from : 0; l <= L; l++) {
         const cos = tr.cos(l, i, j);
         if (cos <= 0) continue;                                // nothing in common: no bridge at all
         this.position(i, l, a);
@@ -409,6 +435,7 @@ export class TowerScene {
     this._ring(this.selRing, this.selected >= 0 && this.shown(this.selected) ? { token: this.selected, layer: whole } : null);
     const h = this.hovered;
     this._ring(this.hoverRing, h && !(h.token === this.selected && h.layer === whole) ? h : null);
+    this._ring(this.arcRing, this.arcFrom >= 0 && this.shown(this.arcFrom) ? { token: this.arcFrom, layer: whole } : null);
   }
 
   _ring(mesh, at) {

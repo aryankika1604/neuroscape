@@ -1,6 +1,7 @@
 // Controller for the tower view of the LLM Lab: camera poses, floor travel, input,
 // the layer ruler, the sentence written along the bottom, the next-word guess beside
-// every floor, the legend, the token drawer, story mode and the control strip.
+// every floor, the legend, the token drawer, story mode, removing an attention head and
+// the control strip.
 // The 3D objects themselves are in tower.js.
 //
 // Written with AI assistance (Claude Code).
@@ -41,6 +42,8 @@ export class TowerView {
     this.compare = false;           // one tower per sentence, side by side
     this.story = null;              // { i, wait } while the example's story is playing
     this.textOpen = false;          // the "your text" row of the strip
+    this.arcSel = null;             // { from, layer, head, w } the attention arc that was clicked
+    this.was = [];                  // label entries: the original guess, where an intervention changed it
     this._whole = -1;
     this._drawerKey = '';
 
@@ -87,7 +90,7 @@ export class TowerView {
   setCompare(on) {
     const tr = this.trace, sc = this.scene;
     if (!tr) return;
-    on = on && tr.meta.sentences.length > 1;
+    on = on && tr.meta.sentences.length > 1 && !tr.intervention;     // an intervention is already a comparison, with itself
     if (on === this.compare) return;
     this.compare = on;
     sc.setTowers(on ? tr.meta.sentences.map((_, k) => k) : [0]);
@@ -103,6 +106,7 @@ export class TowerView {
     this.floorTarget = this.camFloor = this.scene.floor = 0;
     this.playing = false;
     this.drawerOpen = false;
+    this.arcSel = null;
     this.stopStory();
     this.select(trace.lastOf(0));
     if (!this.visible) return;
@@ -166,7 +170,7 @@ export class TowerView {
   }
 
   /** Viewing direction: several towers are seen from the corner, so that none hides another. */
-  _azimuth() { return (this.scene.towers.length > 1 ? 52 : 12) * DEG; }
+  _azimuth() { return (this.scene.several ? 52 : 12) * DEG; }
 
   /** The whole tower (or all towers) in view, with the sentence below and the guesses beside it. */
   overview(duration = 1.3) {
@@ -180,7 +184,7 @@ export class TowerView {
 
   /** Camera pose that frames one floor, a little from above, with two floors either side. */
   _floorPose(l) {
-    const b = this.scene.bounds(), many = this.scene.towers.length > 1;
+    const b = this.scene.bounds(), many = this.scene.several;
     const min = b.min.clone().setY(l * DY - DY * (many ? 0.6 : 2.3)), max = b.max.clone().setY(l * DY + DY * (many ? 0.8 : 2.3));
     max.x += 14;                                                        // the guess labels hang off the last word
     // With several towers the floor is seen from higher up and more from the front, so the
@@ -242,6 +246,7 @@ export class TowerView {
   select(hit) {
     this._drawerKey = '';
     if (hit === null || hit === undefined || hit === -1) { this.drawerOpen = false; return; }
+    if (hit.arc !== undefined) { this._selectArc(hit.arc); return; }
     const token = typeof hit === 'number' ? hit : hit.token;
     if (!this.scene.shown(token)) { this.scene.selected = token; this.setCompare(true); }   // it lives in another sentence
     this.scene.selected = token;
@@ -292,6 +297,7 @@ export class TowerView {
   /** Esc: stop the story, else close the drawer or the text row. False if there was nothing to do. */
   escape() {
     if (this.story) { this.stopStory(); return true; }
+    if (this.arcSel) { this._clearArc(); return true; }
     if (this.textOpen) { this.textOpen = false; this.render(); return true; }
     if (this.drawerOpen) { this.select(-1); return true; }
     return false;
@@ -324,11 +330,75 @@ export class TowerView {
   }
 
   hover(hit) {
-    this.scene.hovered = hit;
+    this.scene.hovered = hit && hit.arc === undefined ? hit : null;
     this.app.canvas.classList.toggle('pointing', !!hit);
   }
 
-  pick(x, y) { return this.scene.hit(this.picker.pick(x, y)); }
+  /** What is under the pointer: a sphere { token, layer }, else an attention arc { arc }, else null. */
+  pick(x, y) {
+    const sphere = this.scene.hit(this.picker.pick(x, y));
+    if (sphere) return sphere;
+    const arc = this._pickArc(x, y);
+    return arc < 0 ? null : { arc };
+  }
+
+  /**
+   * Arcs are thin tubes, so they are picked on screen: every arc's sample points are
+   * projected with the camera and the click must fall within a few pixels of the polyline.
+   */
+  _pickArc(x, y) {
+    const cam = this.app.camera, rect = this.app.canvas.getBoundingClientRect();
+    let best = -1, bestD = 9;                                  // CSS pixels
+    this.scene.arcList.forEach((arc, k) => {
+      let px = 0, py = 0;
+      for (let s = 0; s < arc.points.length; s += 3) {
+        tmp.fromArray(arc.points, s).project(cam);
+        const qx = (tmp.x * 0.5 + 0.5) * rect.width + rect.left, qy = (-tmp.y * 0.5 + 0.5) * rect.height + rect.top;
+        if (s > 0) {
+          // distance from the click to the segment p..q
+          const dx = qx - px, dy = qy - py, len2 = dx * dx + dy * dy || 1;
+          const t = Math.min(1, Math.max(0, ((x - px) * dx + (y - py) * dy) / len2));
+          const d = Math.hypot(x - (px + t * dx), y - (py + t * dy));
+          if (d < bestD) { bestD = d; best = k; }
+        }
+        px = qx; py = qy;
+      }
+    });
+    return best;
+  }
+
+  // ----------------------------------------------------- removing a head
+
+  /**
+   * Clicking an arc picks the head behind it. An averaged arc is 16 heads at once, so the
+   * head that carries most of it is chosen and the arcs switch to that head.
+   */
+  _selectArc(k) {
+    const tr = this.trace, sc = this.scene, arc = sc.arcList[k];
+    if (!arc) return;
+    this.stopStory();
+    const layer = this.floor;
+    const head = sc.head >= 0 ? sc.head : tr.strongestHead(sc.selected, arc.from, layer);
+    if (head !== sc.head) this.setHead(head);
+    const w = tr.attentionRow(sc.selected, layer, head).find((r) => r.i === arc.from)?.w ?? 0;
+    this.arcSel = { from: arc.from, layer, head, w };
+    sc.arcFrom = arc.from;
+    this.render();
+  }
+
+  _clearArc() {
+    if (!this.arcSel) return;
+    this.arcSel = null;
+    this.scene.arcFrom = -1;
+    this.render();
+  }
+
+  /** Switch the selected arc's head off (Delete), or any head by number. */
+  async removeHead(layer = this.arcSel?.layer, head = this.arcSel?.head) {
+    if (layer === undefined || head === undefined) return;
+    this.stopStory();
+    await this.lab.removeHead(layer, head);
+  }
 
   // ------------------------------------------------------------------ input
 
@@ -371,6 +441,7 @@ export class TowerView {
       case '[': this.setHead(this.scene.head - 1); break;
       case 'c': case 'C': this.stopStory(); this.setCompare(!this.compare); break;
       case 's': case 'S': if (this.story) this.stopStory(); else this.startStory(); break;
+      case 'Delete': case 'Backspace': if (!this.arcSel) return; this.removeHead(); break;
       default: return;
     }
     e.preventDefault();
@@ -383,7 +454,9 @@ export class TowerView {
     const tr = this.trace, sc = this.scene;
     this.words = [];
     this.copies = [];
+    const ghost = sc.ghost?.sentence;                          // the untouched run behind an intervention: no text of its own
     for (const k of sc.towers) {
+      if (k === ghost) continue;
       const s = tr.sentence(k), color = SENTENCE_COLORS[k % SENTENCE_COLORS.length];
       s.tokens.forEach((text, p) => {
         const i = s.start + p;
@@ -397,23 +470,33 @@ export class TowerView {
     // Next to the last word of each sentence, on every floor: the model's top guess for the
     // word that comes next if it were read out there. Faintness is the probability.
     this.guesses = [];
+    this.was = [];
+    const guessText = (top) => `${shorten(plainToken(top.text))} ${Math.round(top.p * 100)}%`;
     for (const k of sc.towers) {
+      if (k === ghost) continue;
       const last = tr.lastOf(k);
       for (let l = 0; l <= tr.L; l++) {
         const top = tr.lens(l, last)[0];
         sc.position(last, l, tmp);
         const out = l === tr.L;
+        const at = [tmp.x + sc.tokW[last] / 2 + 0.9, tmp.y + 1.7, tmp.z];
         this.guesses.push({
-          pos: [tmp.x + sc.tokW[last] / 2 + 0.9, tmp.y + 1.7, tmp.z], size: 1.9, minPx: 7, maxPx: 17,
-          text: `${shorten(plainToken(top.text))} ${Math.round(top.p * 100)}%`,
+          pos: at, size: 1.9, minPx: 7, maxPx: 17, text: guessText(top),
           cls: out ? 'twr-guess out' : 'twr-guess',
           opacity: out ? 1 : 0.22 + 0.78 * top.p,             // the real output is always fully visible
           layer: l, sentence: k, p: top.p,
         });
+        // after an intervention: what the untouched model guessed here, where that differs
+        if (ghost !== undefined && l >= sc.ghost.from) {
+          const before = tr.lens(l, tr.lastOf(ghost))[0];
+          if (guessText(before) !== guessText(top)) {
+            this.was.push({ pos: [at[0], at[1] + 2.3, at[2]], size: 1.6, minPx: 7, maxPx: 14, text: `was ${guessText(before)}`, cls: 'twr-guess was', opacity: 0.22 + 0.78 * before.p, layer: l });
+          }
+        }
       }
     }
     this.select(sc.selected);
-    this.app.labels.set('tags', [...this.words, ...this.copies, ...this.guesses]);
+    this.app.labels.set('tags', [...this.words, ...this.copies, ...this.guesses, ...this.was]);
   }
 
   // ------------------------------------------------------------------ frame
@@ -456,6 +539,9 @@ export class TowerView {
     const near = this.compare ? 1.5 : 6.5;
     for (const w of this.words) w.hide = Number.isFinite(sc.slab) && sc.floor > 1.5;      // their floor is not drawn
     for (const g of this.guesses) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
+    for (const g of this.was) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
+    // a clicked arc belongs to one floor, one token and one head
+    if (this.arcSel && (this.arcSel.layer !== Math.round(sc.floor) || this.arcSel.head !== sc.head || !sc.arcList.some((a) => a.from === this.arcSel.from))) this._clearArc();
 
     const whole = Math.round(sc.floor);
     if (whole !== this._whole) { this._whole = whole; this._readouts(); this._legend(); }
@@ -472,6 +558,12 @@ export class TowerView {
     const tr = this.trace;
     if (!tr) { this.el.innerHTML = '<div class="row muted">Loading the model’s activations…</div>'; this.el.hidden = false; return; }
     const ex = this.lab.index?.examples ?? [];
+    const iv = tr.intervention, recorded = this.lab.recorded();
+    const pct = (p) => `${Math.round(p * 100)}%`, word = (t) => esc(plainToken(t));
+    // one line: what was removed and what it did to the answer, or what the clicked arc is
+    const note = iv
+      ? `<span>Floor ${iv.layer} · head ${iv.head + 1} removed: <b>${word(iv.before.text)} ${pct(iv.before.p)}</b> → <b>${word(iv.after.text)} ${pct(iv.after.p)}</b>${iv.after.text !== iv.before.text ? ` · ${word(iv.before.text)} now ${pct(iv.beforeNow)}` : ''}</span><button id="tw-reset" title="Back to the untouched model">Reset</button>`
+      : this.arcSel ? `<span>Head ${this.arcSel.head + 1} carries ${pct(this.arcSel.w)} of this look</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${this.arcSel.head + 1}</button>` : '';
     const options = ex.map((e) => `<option value="${esc(e.id)}"${e.id === this.lab.exampleId ? ' selected' : ''}>${esc(e.title)}</option>`).join('')
       + (this.lab.exampleId ? '' : '<option value="" selected>Your text</option>');
     this.el.innerHTML = `
@@ -487,8 +579,13 @@ export class TowerView {
           <option value="-1">Average of ${tr.H} heads</option>
           ${Array.from({ length: tr.H }, (_, h) => `<option value="${h}">Head ${h + 1}</option>`).join('')}
         </select>
-        <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 ? '' : 'disabled'} title="Put each sentence of this example in its own tower, side by side, and join the words they share (C). Close up, only the current floor and the ones next to it are drawn.">Compare</button>
+        <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 && !iv ? '' : 'disabled'} title="Put each sentence of this example in its own tower, side by side, and join the words they share (C). Close up, only the current floor and the ones next to it are drawn.">Compare</button>
+        ${recorded.length ? `<select id="tw-cut" aria-label="Remove an attention head" title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an arc, then press Delete.">
+          <option value="">Remove a head…</option>
+          ${recorded.map((r, k) => `<option value="${k}"${iv && iv.layer === r.layer && iv.head === r.head ? ' selected' : ''}>Floor ${r.layer} · head ${r.head + 1} · ${esc(r.why)}</option>`).join('')}
+        </select>` : ''}
       </div>
+      ${note ? `<div class="row tower note">${note}</div>` : ''}
       ${this.textOpen ? `<div class="row tower">
         <textarea id="tw-text" rows="2" spellcheck="false" placeholder="One sentence per line, up to ${this.lab.server?.maxSentences ?? 4}"></textarea>
         <button id="tw-run" class="primary"${this.lab.busy ? ' disabled' : ''}>${this.lab.busy ? 'Running…' : 'Run the model'}</button>
@@ -502,6 +599,12 @@ export class TowerView {
     $('#tw-play').addEventListener('click', () => this.play());
     $('#tw-whole').addEventListener('click', () => this.overview());
     $('#tw-story').addEventListener('click', () => (this.story ? this.stopStory() : this.startStory()));
+    $('#tw-cut')?.addEventListener('change', (e) => {
+      const r = recorded[Number(e.target.value)];
+      if (e.target.value === '') this.lab.resetIntervention(); else if (r) this.removeHead(r.layer, r.head);
+    });
+    $('#tw-reset')?.addEventListener('click', () => this.lab.resetIntervention());
+    $('#tw-remove')?.addEventListener('click', () => this.removeHead());
     if (this.textOpen) {
       const text = $('#tw-text');
       text.value = this._typed ?? '';
@@ -544,9 +647,11 @@ export class TowerView {
       <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
       <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure · rough low down</span></div>
       ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
+      ${tr.intervention ? '<div class="row" title="One attention head has been switched off at one floor and the model run again from there. The bright tower is the changed run. Behind it, from that floor up, stands a faint copy of the untouched run. A bridge joins each word to its copy: thick means the removal barely changed that state, thin means it changed it a lot (cosine similarity in 1,024 dimensions)."><span class="sw ghost"></span><span>Faint = before the head was removed · bridge = still alike</span></div>' : ''}
       ${first}
       <div class="row dim" title="The model computes whole layers only. The glide of the camera and of the highlight between two floors is animation for the eye; no value is ever interpolated.">Gliding between floors is animation only</div>`;
     this.legend.hidden = false;
+    this.legend.style.bottom = `${(document.getElementById('dock')?.offsetHeight ?? 76) + 12}px`;      // sits just above the strip, however tall it is
   }
 
   /** Details of the selected token on the current floor. Numbers and short labels only. */

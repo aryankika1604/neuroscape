@@ -42,6 +42,7 @@ export class Lab {
     this.index = null;
     this.trace = null;
     this.exampleId = null;
+    this.base = null;               // the untouched trace, kept while an intervention on it is shown
     this.server = null;             // { model, ... } when the local server answers
     this.layer = 0;
     this.layerTarget = 0;
@@ -153,6 +154,53 @@ export class Lab {
     this.setTrace(parseTrace(await res.arrayBuffer()));
   }
 
+  /** Interventions recorded for the current example: these work without the server. */
+  recorded() { return this.index?.examples.find((e) => e.id === this.exampleId)?.interventions ?? []; }
+
+  /**
+   * Switch one attention head off at one layer (layer 1..L, head 0-based) and show the
+   * model's changed run in front of a faint copy of the original. A recorded file is used
+   * when there is one; anything else is computed by the local server.
+   */
+  async removeHead(layer, head) {
+    if (this.busy || !this.trace) return false;
+    const base = this.base ?? this.trace;
+    const rec = this.recorded().find((r) => r.layer === layer && r.head === head);
+    if (!rec && !this.server) {
+      const list = this.recorded().map((r) => `floor ${r.layer} head ${r.head + 1}`).join(', ');
+      toast(list ? `Without the local server only recorded removals can be shown: ${list}.` : 'Removing a head here needs the local server.', 6500);
+      return false;
+    }
+    this.busy = true;
+    try {
+      const res = rec ? await fetch(new URL(rec.file, LLM_URL)) : await fetch(new URL('intervene', API_URL), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sentence: base.sentence(0).text, layer, head }),
+      });
+      if (!res.ok) {
+        const detail = (await res.json().catch(() => ({}))).detail;
+        throw new Error(typeof detail === 'string' ? detail : `the server answered ${res.status}`);
+      }
+      const floor = this.tower.floor;
+      this.setTrace(parseTrace(await res.arrayBuffer()), base);
+      if (this.kind === 'tower') this.tower.setFloor(Math.max(floor, layer));
+      return true;
+    } catch (err) {
+      toast(`Could not remove that head: ${err.message}`);
+      return false;
+    } finally {
+      this.busy = false;
+      this.renderContext();
+    }
+  }
+
+  /** Back to the untouched run. */
+  resetIntervention() {
+    if (!this.base) return;
+    const floor = this.tower.floor;
+    this.setTrace(this.base);
+    if (this.kind === 'tower') this.tower.setFloor(floor);
+  }
+
   /** Trace the given sentences live through the local server. */
   async runCustom(sentences) {
     if (this.busy) return;
@@ -176,8 +224,10 @@ export class Lab {
     }
   }
 
-  setTrace(trace) {
+  /** Show a trace. `base` is the untouched trace when `trace` is an intervention on it. */
+  setTrace(trace, base = null) {
     this.trace = trace;
+    this.base = base;
     this.scene.setTrace(trace);
     this.tower.setTrace(trace);
     this.layer = this.layerTarget = 0;

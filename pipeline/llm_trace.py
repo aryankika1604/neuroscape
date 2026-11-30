@@ -10,6 +10,9 @@ Hugging Face Transformers and records, for one or more sentences:
   * how much every token's state changed from one layer to the next ("change")
   * 3D positions from ONE projection matrix shared by all layers and sentences
 
+It can also repeat a forward pass with ONE attention head switched off at one layer
+(an "intervention"), and pack the changed run next to the original one.
+
 Nothing here is simulated: every number written comes from a forward pass.
 
 Used by build_llm.py (static example traces) and llm_server.py (live prompts).
@@ -62,9 +65,60 @@ def final_norm(llm: LLM):
     return base.norm if hasattr(base, "norm") else base.ln_f
 
 
+def decoder_layers(llm: LLM):
+    """The model's transformer blocks, in order."""
+    base = llm.model.model if hasattr(llm.model, "model") else llm.model.transformer
+    return base.layers if hasattr(base, "layers") else base.h
+
+
+def head_slice(llm: LLM, layer: int, head: int):
+    """Where one attention head writes: (the block's output projection, the slice of its input
+    that belongs to the head).
+
+    The sizes are read from the loaded model, not assumed: in Qwen3-0.6B a head is 128 wide
+    and the 16 heads together are 2,048 wide, twice the hidden size, before `o_proj` maps them
+    back to 1,024. The projection has no bias, so the attention output is exactly the sum of
+    the 16 heads' contributions and removing one head removes exactly its share.
+    """
+    if not 1 <= layer <= llm.n_layers:
+        raise ValueError(f"layer must be 1..{llm.n_layers}")
+    attn = decoder_layers(llm)[layer - 1].self_attn
+    head_dim = int(attn.head_dim)
+    n_heads = attn.o_proj.in_features // head_dim
+    if attn.o_proj.in_features != n_heads * head_dim:
+        raise RuntimeError("the attention output is not a whole number of heads wide")
+    if not 0 <= head < n_heads:
+        raise ValueError(f"head must be 0..{n_heads - 1}")
+    return attn.o_proj, slice(head * head_dim, (head + 1) * head_dim)
+
+
 @torch.no_grad()
-def run_sentence(llm: LLM, text: str) -> dict:
+def next_token_probs(llm: LLM, ids: torch.Tensor, ablate: tuple[int, int] | None = None) -> torch.Tensor:
+    """Only the model's final next-token distribution (used to scan many interventions quickly)."""
+    handle = None
+    if ablate is not None:
+        proj, cols = head_slice(llm, *ablate)
+        handle = proj.register_forward_pre_hook(lambda _m, inp: (_without(inp[0], cols),))
+    try:
+        return torch.softmax(llm.model(input_ids=ids).logits[0, -1].float(), -1)
+    finally:
+        if handle:
+            handle.remove()
+
+
+def _without(x: torch.Tensor, cols: slice) -> torch.Tensor:
+    x = x.clone()
+    x[..., cols] = 0
+    return x
+
+
+@torch.no_grad()
+def run_sentence(llm: LLM, text: str, ablate: tuple[int, int] | None = None) -> dict:
     """One forward pass. Returns numpy arrays for a single sentence of T tokens.
+
+    ablate = (layer, head): switch that attention head off at that layer (layer 1..L, head
+    0-based). Its attention pattern is still computed and returned, but what it writes into
+    the residual stream is set to zero; every later layer then runs on the changed state.
 
     hidden   [L+1, T, D]  hidden[0] is the input embedding, hidden[l] the state after layer l
     attn     [L, H, T, T] attn[l, h, i, j] = how much position i attends to position j
@@ -82,11 +136,15 @@ def run_sentence(llm: LLM, text: str) -> dict:
     # A hook on the final norm captures its input, i.e. the true output of the last block.
     norm = final_norm(llm)
     captured = {}
-    handle = norm.register_forward_hook(lambda _m, inp, _out: captured.__setitem__("pre", inp[0].detach()))
+    handles = [norm.register_forward_hook(lambda _m, inp, _out: captured.__setitem__("pre", inp[0].detach()))]
+    if ablate is not None:
+        proj, cols = head_slice(llm, *ablate)
+        handles.append(proj.register_forward_pre_hook(lambda _m, inp: (_without(inp[0], cols),)))
     try:
         out = llm.model(input_ids=ids, output_hidden_states=True, output_attentions=True)
     finally:
-        handle.remove()
+        for h in handles:
+            h.remove()
 
     hs = torch.stack(out.hidden_states)[:, 0].clone()      # [L+1, T, D]
     hs[-1] = captured["pre"][0]                            # residual stream after the last block
@@ -237,13 +295,41 @@ def change_summary(change: np.ndarray, first: np.ndarray) -> dict:
     }
 
 
+def intervene(llm: LLM, sentence: str, layer: int, head: int, title: str = "") -> bytes:
+    """Switch one attention head off and pack the result next to the untouched run.
+
+    The trace holds the SAME sentence twice: first the run with the head removed, then the
+    original. The viewer draws the first as the tower and the second as its faint ghost, and
+    because both are in one trace the stored cosines compare them token by token, layer by layer.
+    """
+    sentence = sentence.strip()
+    if not sentence:
+        raise ValueError("give a sentence")
+    head_slice(llm, layer, head)                                             # validates layer and head
+    base = run_sentence(llm, sentence)
+    cut = run_sentence(llm, sentence, ablate=(layer, head))
+    top = int(base["lens_id"][-1, -1, 0])
+    after = torch.softmax(torch.tensor(cut["model_logits"][-1]), -1)
+    info = {
+        "kind": "zero-head", "layer": int(layer), "head": int(head),
+        "before": {"text": llm.tok.decode([top]), "p": float(base["lens_p"][-1, -1, 0])},
+        "after": {"text": llm.tok.decode([int(cut["lens_id"][-1, -1, 0])]), "p": float(cut["lens_p"][-1, -1, 0])},
+        # what became of the original answer: its probability once the head is gone
+        "beforeNow": float(after[top]),
+    }
+    return trace(llm, [sentence, sentence], title=title, runs=[cut, base], intervention=info)
+
+
 def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus: str | None = None,
-          story: list[dict] | None = None, compare: bool = False) -> bytes:
-    """Run the sentences and pack everything the viewer needs into one binary container."""
+          story: list[dict] | None = None, compare: bool = False,
+          runs: list[dict] | None = None, intervention: dict | None = None) -> bytes:
+    """Run the sentences and pack everything the viewer needs into one binary container.
+    `runs` may hold forward passes that were already made (one per sentence)."""
     sentences = [s.strip() for s in sentences if s.strip()][:MAX_SENTENCES]
     if not sentences:
         raise ValueError("give at least one sentence")
-    runs = [run_sentence(llm, s) for s in sentences]
+    if runs is None:
+        runs = [run_sentence(llm, s) for s in sentences]
 
     hidden = np.concatenate([r["hidden"] for r in runs], axis=1)             # [L+1, N, D]
     n = hidden.shape[1]
@@ -282,6 +368,8 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
         "change": change_summary(change, first),
         # a short guided reading of the example: [{layer, sentence, pos, text, head?}]
         "story": story or [], "storyCompare": bool(compare),
+        # set when sentence 0 is sentence 1 re-run with one attention head switched off
+        "intervention": intervention,
         "explained": [round(float(x), 4) for x in explained],
         "fitExcludesFirst": bool(first.any() and (fit_mask != True).any()),  # noqa: E712
         "sentences": [{

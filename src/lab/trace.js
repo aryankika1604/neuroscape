@@ -60,6 +60,9 @@ export class Trace {
   /** Top of the one linear scale used to draw `turn` (degrees). First tokens are left out when it is chosen. */
   get turnScale() { return this.meta.change.scaleDeg; }
 
+  /** Set when sentence 0 is sentence 1 re-run with one attention head switched off: { layer, head, before, after, beforeNow }. */
+  get intervention() { return this.meta.intervention ?? null; }
+
   /** Guided reading of the example: [{ layer, sentence, pos, text, head? }] (may be empty). */
   get story() { return this.meta.story ?? []; }
 

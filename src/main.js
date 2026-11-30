@@ -92,6 +92,7 @@ function applyDeepLink(app, tour, params, delay) {
 }
 
 // Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=)
+//                   ?trace=repeat&cut=2-5      the same example with floor 2, head 5 switched off
 // Space view:       ?mode=llm&view=space&trace=capital&layer=24&token=4&attn=1&head=3&paths=all&table=1&play=1
 //                   (view=raw or view=centred also open the space view, in that projection)
 async function openLab(lab, params) {
@@ -109,6 +110,7 @@ async function openLab(lab, params) {
   }
   if (params.get('token')) lab.select(Number(params.get('token')));
   if (floor !== null) lab.setLayer(Number(floor));
+  if (params.get('cut')) { const [layer, head] = params.get('cut').split('-').map(Number); await lab.removeHead(layer, head - 1); }
   if (params.has('compare')) lab.tower.setCompare(true);
   if (params.has('story')) lab.tower.startStory();
   else if (params.has('play')) lab.play();

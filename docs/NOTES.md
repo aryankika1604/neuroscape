@@ -74,3 +74,16 @@ Every number below comes from running the real model; none is made up.
 - "Your text" (in More) lets you type your own sentence and see its tower. This needs the small local server, and the menu says so when the server is not running.
 - The first time you open the Concept map it plays its opening animation, as before.
 - We also removed leftover code and styles that nothing used.
+
+## Phase 6 – Touch it: switch one part of the model off
+
+- A language model has many small parts called attention heads: 16 on each of the 28 floors. Each head lets words look at other words in its own way.
+- Now you can **switch one head off** and run the model again. Everything below that floor stays the same; everything above it is computed again without that head.
+- The bright tower is the new run. Behind it, from that floor up, stands a **faint copy of the original run**. Short bridges join each word to its copy: a thick bridge means the removal hardly changed that word, a thin one means it changed a lot.
+- One line under the controls gives the answer before and after, for example: "Floor 2 · head 5 removed: green 75% → , 17% · green now 0%". Where a floor's guess changed, the old guess is shown as "was …".
+- "Reset" brings the untouched model back.
+- How to do it: click an arc on a floor, then press Delete. An arc is the average of 16 heads, so the program picks the one head that carries most of that arc and tells you which.
+- On the public site there is no model running, so we recorded a few removals per example. They are in the "Remove a head…" menu. With the local server you can remove any head.
+- We did not hand-pick the recorded ones for looks. The program tried all 448 heads and kept the one that hurts the answer most and the one that helps it most.
+- Honest results: removing floor 1 head 4 makes "Tokyo" disappear completely (47% to 0%). But removing the famous-looking "copy" head (floor 4 head 11) barely matters: "green" only drops from 75% to 72%. The model has other ways to get there. Some heads even make the answer better when removed.
+- We checked in code that a removal takes away exactly that one head's contribution and nothing else, and that the floors below it are identical to the bit.

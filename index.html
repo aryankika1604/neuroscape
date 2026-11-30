@@ -103,6 +103,7 @@
         <li><b>Arcs</b>: which earlier words the selected word looks at on this floor. Thicker means a bigger share of its attention. It is the average of 16 attention heads unless you pick one.</li>
         <li><b>Labels</b>: the model’s best guess for the next word on each floor. Faint means unsure. The boxed one at the top is its real answer.</li>
         <li><b>Bridges</b> (Compare): the same word in two sentences. Thick means the model treats them alike on that floor.</li>
+        <li><b>Remove a head</b>: the model is run again with one attention head switched off. The bright tower is the new run; the faint one behind it is the old run. One line gives the answer before and after.</li>
       </ul>
       <p class="small"><b>Keep in mind.</b> Guesses on low floors are rough: the model was only trained to be read at the top. Attention shows where a word looks, not why the model answers as it does. Gliding between floors is animation; the model has no “floor 7.4”. The first word of a sentence behaves oddly in this model and is left out when the glow scale is set.</p>
 
@@ -115,6 +116,7 @@
             <li><kbd>pinch</kbd> or <kbd>Ctrl</kbd>+<kbd>scroll</kbd> zoom</li>
             <li><kbd>Space</kbd> play, <kbd>S</kbd> story, <kbd>O</kbd> whole tower</li>
             <li><kbd>C</kbd> compare, <kbd>[</kbd> <kbd>]</kbd> attention head</li>
+            <li><kbd>click</kbd> an arc, then <kbd>Delete</kbd>: remove that head</li>
             <li><kbd>P</kbd> hide controls and go full screen, <kbd>Esc</kbd> back</li>
           </ul>
         </div>
