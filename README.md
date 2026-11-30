@@ -16,11 +16,11 @@ Every number on screen comes from running the real model. Nothing is made up or 
 
 ## Run it
 
-It is a plain website with no build step. It must be served over http:
+It is a plain website with no build step. It must be served over http. Run **one** of the two commands below, not both.
 
 ```sh
-python3 -m http.server 8000
-# then open http://localhost:8000
+python3 tools/serve.py
+# then open http://127.0.0.1:8000
 ```
 
 That is enough for everything that is recorded: six example sentences and a few "remove a head" runs for each.
@@ -31,6 +31,8 @@ To type **your own sentence**, or to remove **any** attention head, run the smal
 cd pipeline && uv run python llm_server.py
 # then open http://127.0.0.1:8000
 ```
+
+If the page looks half broken after the files changed, the browser is probably still using old files: reload with **Cmd + Shift + R** (Ctrl + Shift + R on Windows). Both commands above tell the browser to check for new files, which a plain `python3 -m http.server` does not.
 
 Tested in Chrome only. It needs WebGL 2.
 
@@ -170,7 +172,7 @@ The concept map adds: a point cloud with hand-written size attenuation, one "mor
 - The model has 16 heads of width 128, so 2,048 numbers before they are mapped back to 1,024, with no bias. These sizes are read from the loaded model, not assumed.
 - The attention output is exactly the sum of the 16 heads' parts. Removing a head removes exactly its part and nothing else. Floors below it are identical bit for bit.
 
-Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **140 checks** pass (86 for the tower, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max. The tower tests also pass against a plain static server with no model running (81 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 -m http.server 8765`.
+Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **140 checks** pass (86 for the tower, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max. The tower tests also pass against a plain static server with no model running (81 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 tools/serve.py --port 8765`.
 
 Earlier measurements for the concept map are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
 

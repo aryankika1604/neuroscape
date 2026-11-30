@@ -105,3 +105,9 @@ Every number below comes from running the real model; none is made up.
 - Old links to the earlier view still do what they did (for example a link with the guess table opens that table).
 - We looked at every story step on screen. Three captions talked about "every floor" while the camera showed only three floors, so those steps now show the whole tower. One caption quoted a number that was not drawn anywhere, so we replaced it. Close-up steps on a shared word now open the small drawer, which shows the exact similarity the caption mentions.
 - One old concept-map test failed now and then. It uploaded a fresh screenshot each time, so its input kept changing. It now uses one fixed picture.
+
+## Running it without surprises
+
+- Start **one** server, not two. `python3 tools/serve.py` shows the recorded examples. `cd pipeline && uv run python llm_server.py` does the same and also runs the model. Both now refuse to start if the port is already taken.
+- Open `http://127.0.0.1:8000`.
+- If the page looks half broken after the files changed, press Cmd + Shift + R once. Browsers keep old files for a while; both servers now tell the browser to check for new ones.

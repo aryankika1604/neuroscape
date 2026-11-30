@@ -16,6 +16,7 @@ Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 from __future__ import annotations
 
 import argparse
+import socket
 import threading
 
 import uvicorn
@@ -30,6 +31,29 @@ from llm_trace import DEFAULT_MODEL, MAX_SENTENCES, MAX_TOKENS, intervene, load_
 app = FastAPI(title="NeuroScape LLM Lab", docs_url=None, redoc_url=None)
 state = {"llm": None, "model_id": DEFAULT_MODEL}
 lock = threading.Lock()          # one forward pass at a time
+
+
+@app.middleware("http")
+async def always_revalidate(request, call_next):
+    """Tell the browser to check for newer files on every load. Without a caching rule a
+    browser may keep old JavaScript for hours after the files changed, and the page then
+    runs a mix of old and new code."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
+def port_in_use(port: int) -> bool:
+    """Is any server already answering on this port, on either localhost address?"""
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                if s.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            pass
+    return False
 
 
 class TraceRequest(BaseModel):
@@ -103,6 +127,11 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
     state["model_id"] = args.model
+    # A second server on the same port can sit on a different localhost address (for example
+    # `python3 -m http.server`); the browser then reaches one or the other depending on the
+    # address typed, which looks like a half-working app. Refuse to start instead.
+    if port_in_use(args.port):
+        raise SystemExit(f"Port {args.port} is already in use (another server is running). Stop it first, or pass --port.")
     threading.Thread(target=get_llm, daemon=True).start()      # warm up while the page loads
     print(f"NeuroScape with live LLM tracing: http://127.0.0.1:{args.port}  (model: {args.model})")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
