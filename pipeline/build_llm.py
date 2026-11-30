@@ -30,7 +30,8 @@ from llm_trace import DEFAULT_MODEL, intervene, load_llm, next_token_probs, run_
 STORY_MAX_STEPS = 4
 STORY_MAX_WORDS = 12
 
-# A story step is {layer, sentence, pos, text} plus an optional 0-based attention "head".
+# A story step is {layer, sentence, pos, text} plus an optional 0-based attention "head" and
+# an optional "whole": True for a step about every floor, which is shown on the whole tower.
 # `pos` may be negative (counted from the end of the sentence) or a token string; it is
 # resolved to a plain position before it is written to the trace.
 EXAMPLES = [
@@ -46,7 +47,7 @@ EXAMPLES = [
         "story": [
             {"layer": 0, "sentence": 0, "pos": -1, "text": "All three sentences end in “bank”. At floor 0 they match."},
             {"layer": 9, "sentence": 0, "pos": -1, "text": "By floor 9 the river bank is least like the others."},
-            {"layer": 9, "sentence": 1, "pos": -1, "text": "The two money banks stay close on every floor."},
+            {"layer": 9, "sentence": 1, "pos": -1, "whole": True, "text": "The two money banks stay close on every floor."},
             {"layer": 28, "sentence": 0, "pos": -1, "text": "At the top the river bank has partly come back."},
         ],
     },
@@ -59,7 +60,7 @@ EXAMPLES = [
         ],
         "note": "The guess read off each layer only becomes Tokyo or Paris around layers 21 to 24 of 28.",
         "story": [
-            {"layer": 0, "sentence": 0, "pos": -1, "text": "Above the last word: the model’s guess for the next one."},
+            {"layer": 0, "sentence": 0, "pos": -1, "whole": True, "text": "Beside the last word: the model’s guess, floor by floor."},
             {"layer": 19, "sentence": 0, "pos": -1, "text": "Floor 19: it expects a blank, not a city."},
             {"layer": 24, "sentence": 0, "pos": -1, "text": "Tokyo becomes the top guess at floor 24 and stays."},
             {"layer": 28, "sentence": 0, "pos": -1, "text": "The top floor is the real answer: Tokyo, 47%."},
@@ -73,9 +74,9 @@ EXAMPLES = [
         ],
         "note": "The sentences differ only in their last word, so every earlier token has exactly the same state in both at every layer.",
         "story": [
-            {"layer": 0, "sentence": 0, "pos": " it", "text": "Two sentences, the same until the last word."},
-            {"layer": 14, "sentence": 0, "pos": " it", "text": "Every earlier word matches exactly, on every floor."},
-            {"layer": 0, "sentence": 0, "pos": -1, "text": "Only “big” and “small” differ: 0.39 alike at floor 0."},
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "Two sentences, the same until the last word."},
+            {"layer": 14, "sentence": 0, "pos": -1, "whole": True, "text": "Every earlier word matches exactly, on every floor."},
+            {"layer": 14, "sentence": 0, "pos": -1, "text": "Only “big” and “small” differ, so they get no bridge."},
             {"layer": 28, "sentence": 1, "pos": -1, "text": "Both end with the same guess: a full stop."},
         ],
     },
@@ -106,7 +107,7 @@ EXAMPLES = [
             {"layer": 0, "sentence": 0, "pos": -1, "text": "One word, three meanings: season, coil, water."},
             {"layer": 7, "sentence": 0, "pos": -1, "text": "Floor 7: season and coil are furthest apart, 0.56."},
             {"layer": 7, "sentence": 1, "pos": -1, "text": "Coil and water are 0.63 alike here."},
-            {"layer": 27, "sentence": 0, "pos": -1, "text": "Higher up all three drift back together."},
+            {"layer": 27, "sentence": 0, "pos": -1, "whole": True, "text": "Higher up all three drift back together."},
         ],
     },
     {
@@ -132,7 +133,7 @@ def resolve_story(example: dict, runs: list[dict], n_layers: int, n_heads: int) 
     assert len(story) <= STORY_MAX_STEPS, f"{example['id']}: a story has at most {STORY_MAX_STEPS} steps"
     out = []
     for step in story:
-        assert set(step) <= {"layer", "sentence", "pos", "text", "head"}, step
+        assert set(step) <= {"layer", "sentence", "pos", "text", "head", "whole"}, step
         words = step["text"].split()
         assert 0 < len(words) <= STORY_MAX_WORDS, f"{example['id']}: {len(words)} words in {step['text']!r}"
         assert 0 <= step["layer"] <= n_layers, step
@@ -149,6 +150,8 @@ def resolve_story(example: dict, runs: list[dict], n_layers: int, n_heads: int) 
         if "head" in step:
             assert 0 <= step["head"] < n_heads and step["layer"] >= 1, step
             resolved["head"] = int(step["head"])
+        if step.get("whole"):
+            resolved["whole"] = True
         out.append(resolved)
     return out
 
@@ -214,8 +217,8 @@ def verify(example_id: str, runs: list[dict], llm) -> None:
         assert (runs[0]["ids"][:k] == runs[1]["ids"][:k]).all() and runs[0]["ids"][k] != runs[1]["ids"][k]   # step 1
         worst = min(cos(runs[0]["hidden"][layer, p], runs[1]["hidden"][layer, p]) for layer in range(L + 1) for p in range(k))
         assert worst > 0.99999, worst                                                           # step 2
-        assert [runs[0]["tokens"][-1], runs[1]["tokens"][-1]] == [" big", " small"]
-        assert abs(pair(0, 1)[0] - 0.39) < 0.01, pair(0, 1)[0]                                  # step 3
+        assert [runs[0]["tokens"][-1], runs[1]["tokens"][-1]] == [" big", " small"]              # step 3: different tokens,
+        assert runs[0]["ids"][-1] != runs[1]["ids"][-1]                                         # so the viewer draws no bridge
         assert top(0) == top(1) == "."                                                          # step 4
     elif example_id == "repeat":
         assert [top(0), top(1)] == [" green", " Sunday"]

@@ -278,11 +278,18 @@ export class TowerView {
     const tr = this.trace, step = tr.story[i];
     this.story.i = i;
     this.story.wait = 6.5;                                     // seconds, counted once the camera has arrived
-    this.drawerOpen = false;
     this.setCompare(tr.meta.storyCompare || step.sentence > 0 || this.compare);
-    this.select(tr.at(step.sentence, step.pos));
+    const token = tr.at(step.sentence, step.pos);
+    this.select(token);
+    // close up on a word that other sentences share, the drawer gives the exact similarities the caption talks about
+    this.drawerOpen = !step.whole && tr.twins(token).some((j) => tr.tokens[j].sentence !== step.sentence && this.scene.shown(j));
+    this._drawerKey = '';
     this.setHead(step.head ?? -1);
-    this._setFloor(step.layer);
+    if (step.whole) {
+      // a step about "every floor" is shown on the whole tower; its floor is only highlighted
+      this.floorTarget = step.layer;
+      this.overview(1.2);
+    } else this._setFloor(step.layer);
     this.caption.innerHTML = `<span>${esc(step.text)}</span><small>${i + 1} of ${tr.story.length} · Esc to take over</small>`;
     this.caption.hidden = false;
   }
@@ -291,6 +298,8 @@ export class TowerView {
     if (!this.story) return;
     this.story = null;
     this.caption.hidden = true;
+    this.drawerOpen = false;                                   // the story opened it; the viewer did not
+    this._drawerKey = '';
     this.render();
   }
 
@@ -381,7 +390,9 @@ export class TowerView {
     const head = sc.head >= 0 ? sc.head : tr.strongestHead(sc.selected, arc.from, layer);
     if (head !== sc.head) this.setHead(head);
     const w = tr.attentionRow(sc.selected, layer, head).find((r) => r.i === arc.from)?.w ?? 0;
-    this.arcSel = { from: arc.from, layer, head, w };
+    // which sentence of the untouched trace this arc belongs to (a shown intervention is already one sentence of it)
+    const sentence = this.lab.base ? this.lab.baseSentence : tr.tokens[sc.selected].sentence;
+    this.arcSel = { from: arc.from, layer, head, w, sentence };
     sc.arcFrom = arc.from;
     this.render();
   }
@@ -393,11 +404,11 @@ export class TowerView {
     this.render();
   }
 
-  /** Switch the selected arc's head off (Delete), or any head by number. */
-  async removeHead(layer = this.arcSel?.layer, head = this.arcSel?.head) {
+  /** Switch the selected arc's head off (Delete), or any head of any sentence by number. */
+  async removeHead(layer = this.arcSel?.layer, head = this.arcSel?.head, sentence = this.arcSel?.sentence ?? 0) {
     if (layer === undefined || head === undefined) return;
     this.stopStory();
-    await this.lab.removeHead(layer, head);
+    await this.lab.removeHead(layer, head, sentence);
   }
 
   // ------------------------------------------------------------------ input
@@ -601,7 +612,7 @@ export class TowerView {
     $('#tw-story').addEventListener('click', () => (this.story ? this.stopStory() : this.startStory()));
     $('#tw-cut')?.addEventListener('change', (e) => {
       const r = recorded[Number(e.target.value)];
-      if (e.target.value === '') this.lab.resetIntervention(); else if (r) this.removeHead(r.layer, r.head);
+      if (e.target.value === '') this.lab.resetIntervention(); else if (r) this.removeHead(r.layer, r.head, 0);    // recordings are of the first sentence
     });
     $('#tw-reset')?.addEventListener('click', () => this.lab.resetIntervention());
     $('#tw-remove')?.addEventListener('click', () => this.removeHead());
@@ -644,7 +655,7 @@ export class TowerView {
       ? `<div class="row dim" title="The first token of a sentence is a known outlier in this model: its length explodes after a few layers and its direction then stops changing. It is drawn with its true values, but it is left out when the scale is chosen.">First word: not used to set the scale${c.firstStill ? ` · still on floors ${c.firstStill[0]}–${c.firstStill[1]}` : ''}</div>` : '';
     this.legend.innerHTML = `
       <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two, from 0° (unchanged) to ${c.scaleDeg}° (the largest in this example). In this example a typical step is ${c.medianDeg}°; the step from floor 0 to 1 is ${c.floor1Deg[0]}–${c.floor1Deg[1]}°."><span class="sw glow"></span><span>Glow, thick line = word changed · 0°–${c.scaleDeg}°</span></div>
-      <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
+      <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn, and shares under 6% are drawn at one thin width so that they stay visible. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
       <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure · rough low down</span></div>
       ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
       ${tr.intervention ? '<div class="row" title="One attention head has been switched off at one floor and the model run again from there. The bright tower is the changed run. Behind it, from that floor up, stands a faint copy of the untouched run. A bridge joins each word to its copy: thick means the removal barely changed that state, thin means it changed it a lot (cosine similarity in 1,024 dimensions)."><span class="sw ghost"></span><span>Faint = before the head was removed · bridge = still alike</span></div>' : ''}

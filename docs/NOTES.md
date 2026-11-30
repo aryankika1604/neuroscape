@@ -97,3 +97,11 @@ Every number below comes from running the real model; none is made up.
 - All report figures were taken again from the current site: four of the tower, four of the concept map.
 - Two parts are left empty on purpose, in both the README and the report: **who did what**, and **how AI tools were used**. The team has to write these.
 - Still to do by hand: add team names and the site link, and compile the report once (it has not been compiled yet).
+
+## After a review – four fixes
+
+- Removing a head now acts on the sentence you are looking at. Before, it always changed the first sentence, even if you had clicked in the second tower.
+- We ran the tower tests against a plain web server with no model running, to be sure the public site works. All 81 checks pass there.
+- Old links to the earlier view still do what they did (for example a link with the guess table opens that table).
+- We looked at every story step on screen. Three captions talked about "every floor" while the camera showed only three floors, so those steps now show the whole tower. One caption quoted a number that was not drawn anywhere, so we replaced it. Close-up steps on a shared word now open the small drawer, which shows the exact similarity the caption mentions.
+- One old concept-map test failed now and then. It uploaded a fresh screenshot each time, so its input kept changing. It now uses one fixed picture.

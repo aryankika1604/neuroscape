@@ -93,11 +93,13 @@ function applyDeepLink(app, tour, params, delay) {
 
 // Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=)
 //                   ?trace=repeat&cut=2-5      the same example with floor 2, head 5 switched off
-// Space view:       ?mode=llm&view=space&trace=capital&layer=24&token=4&attn=1&head=3&paths=all&table=1&play=1
+//                   ?trace=repeat&floor=4&head=11   one attention head instead of the average
+// Space view:       ?view=space&trace=capital&layer=24&token=4&attn=1&head=3&paths=all&table=1&play=1
 //                   (view=raw or view=centred also open the space view, in that projection)
 async function openLab(lab, params) {
+  // Links written for the earlier view keep their meaning: its table and its paths only exist there.
   const view = params.get('view');
-  if (view === 'space' || view === 'raw' || view === 'centred') lab.setKind('space');
+  if (view === 'space' || view === 'raw' || view === 'centred' || params.has('table') || params.get('paths')) lab.setKind('space');
   for (let tries = 0; tries < 100 && !lab.trace; tries++) await new Promise((r) => setTimeout(r, 50));
   if (params.get('trace') && params.get('trace') !== lab.exampleId) await lab.loadExample(params.get('trace'));
   const floor = params.get('floor') ?? params.get('layer');
@@ -107,7 +109,7 @@ async function openLab(lab, params) {
     if (params.has('attn')) lab.setAttention(true);
     if (params.get('head')) lab.setHead(Number(params.get('head')) - 1);
     if (params.has('table')) { lab.lensOpen = true; lab.renderLens(); lab.renderContext(); }
-  }
+  } else if (params.get('head')) lab.tower.setHead(Number(params.get('head')) - 1);     // attn= needs nothing: the tower always draws its arcs
   if (params.get('token')) lab.select(Number(params.get('token')));
   if (floor !== null) lab.setLayer(Number(floor));
   if (params.get('cut')) { const [layer, head] = params.get('cut').split('-').map(Number); await lab.removeHead(layer, head - 1); }

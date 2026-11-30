@@ -43,6 +43,8 @@ export class Lab {
     this.trace = null;
     this.exampleId = null;
     this.base = null;               // the untouched trace, kept while an intervention on it is shown
+    this.baseSentence = 0;          // which of its sentences the intervention was made on
+    this.baseCompare = false;       // whether its towers were side by side
     this.server = null;             // { model, ... } when the local server answers
     this.layer = 0;
     this.layerTarget = 0;
@@ -119,6 +121,13 @@ export class Lab {
     bus.emit('labkind', kind);
   }
 
+  /** Stop a story that is playing. Returns false if none was. */
+  stopStory() {
+    if (this.kind !== 'tower' || !this.tower.story) return false;
+    this.tower.stopStory();
+    return true;
+  }
+
   /** Esc: close or stop whatever is in the way. Returns false if there was nothing to do. */
   escape() {
     if (this.kind === 'tower') return this.tower.escape();
@@ -158,30 +167,33 @@ export class Lab {
   recorded() { return this.index?.examples.find((e) => e.id === this.exampleId)?.interventions ?? []; }
 
   /**
-   * Switch one attention head off at one layer (layer 1..L, head 0-based) and show the
-   * model's changed run in front of a faint copy of the original. A recorded file is used
-   * when there is one; anything else is computed by the local server.
+   * Switch one attention head off at one layer (layer 1..L, head 0-based) for one sentence
+   * of the untouched trace, and show the model's changed run in front of a faint copy of
+   * the original. Recordings exist for the first sentence of each example only; anything
+   * else is computed by the local server.
    */
-  async removeHead(layer, head) {
+  async removeHead(layer, head, sentence = 0) {
     if (this.busy || !this.trace) return false;
     const base = this.base ?? this.trace;
-    const rec = this.recorded().find((r) => r.layer === layer && r.head === head);
+    const rec = sentence === 0 ? this.recorded().find((r) => r.layer === layer && r.head === head) : undefined;
     if (!rec && !this.server) {
       const list = this.recorded().map((r) => `floor ${r.layer} head ${r.head + 1}`).join(', ');
-      toast(list ? `Without the local server only recorded removals can be shown: ${list}.` : 'Removing a head here needs the local server.', 6500);
+      toast(list ? `Without the local server only recorded removals can be shown, on the first sentence: ${list}.` : 'Removing a head here needs the local server.', 6500);
       return false;
     }
     this.busy = true;
     try {
       const res = rec ? await fetch(new URL(rec.file, LLM_URL)) : await fetch(new URL('intervene', API_URL), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sentence: base.sentence(0).text, layer, head }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sentence: base.sentence(sentence).text, layer, head }),
       });
       if (!res.ok) {
         const detail = (await res.json().catch(() => ({}))).detail;
         throw new Error(typeof detail === 'string' ? detail : `the server answered ${res.status}`);
       }
-      const floor = this.tower.floor;
+      const floor = this.tower.floor, compare = this.base ? this.baseCompare : this.tower.compare;
       this.setTrace(parseTrace(await res.arrayBuffer()), base);
+      this.baseSentence = sentence;
+      this.baseCompare = compare;
       if (this.kind === 'tower') this.tower.setFloor(Math.max(floor, layer));
       return true;
     } catch (err) {
@@ -196,9 +208,12 @@ export class Lab {
   /** Back to the untouched run. */
   resetIntervention() {
     if (!this.base) return;
-    const floor = this.tower.floor;
+    const floor = this.tower.floor, compare = this.baseCompare, sentence = this.baseSentence;
     this.setTrace(this.base);
-    if (this.kind === 'tower') this.tower.setFloor(floor);
+    if (this.kind !== 'tower') return;
+    if (compare || sentence > 0) this.tower.setCompare(true);          // the sentence that was changed must be on screen again
+    this.tower.select(this.trace.lastOf(sentence));
+    this.tower.setFloor(floor);
   }
 
   /** Trace the given sentences live through the local server. */

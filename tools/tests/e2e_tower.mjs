@@ -36,6 +36,12 @@ await page.goto(`${BASE}/index.html`, { waitUntil: 'load' });       // no parame
 await page.waitForFunction(() => window.neuroscape?.lab?.trace, { timeout: 20000 });
 await sleep(2800);
 
+// The site must work as a plain static site. With the local model server (llm_server.py) every check runs;
+// against a static server (python3 -m http.server) the checks that need the model are replaced by checks
+// that the page says so.
+const hasServer = await ev(() => !!neuroscape.lab.server);
+console.log(hasServer ? 'local model server found: running every check' : 'no model server: running the static-site checks');
+
 // ------------------------------------------------------------ the page opens on the Lab, with little text
 const open = await ev(() => {
   const shown = (id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).display !== 'none'; };
@@ -354,9 +360,14 @@ await ev(() => { neuroscape.lab.tower.story.wait = 0.05; }); await sleep(2600);
 const s2 = await story();
 check('Story: the next step moves to floor 9', s2.on && s2.i === 1 && s2.caption === s2.want && s2.floor === 9 && s2.layer === 9 && s2.sel === s2.token && s2.pose === 'floor', s2);
 await page.screenshot({ path: `${shots}e2e-tower-story.png` });
+check('Story: close up on a shared word the drawer gives the similarities (0.53 to both money banks)', await ev(() => [...document.querySelectorAll('#panel .twin .s')].map((e) => e.textContent).join() === '0.53,0.53'));
+await ev(() => { neuroscape.lab.tower.story.wait = 0.05; }); await sleep(2600);
+const s2b = await story();
+check('Story: a step about every floor is shown on the whole tower', s2b.on && s2b.i === 2 && s2b.caption === 'The two money banks stay close on every floor.' && s2b.pose === 'overview' && await ev(() => neuroscape.lab.tower.scene.slab === Infinity && document.getElementById('panel').hidden), s2b);
 await page.keyboard.press('Escape'); await sleep(300);
 const s3 = await story();
 check('Esc hands control back: the story stops where it is', !s3.on && s3.caption === null && s3.floor === 9 && s3.button === 'Story', s3);
+await ev(() => neuroscape.lab.tower.setFloor(9)); await sleep(1500);
 await page.click('#tw-story'); await sleep(1200);
 await page.mouse.move(760, 330); await page.mouse.wheel({ deltaY: -120 }); await sleep(600);
 check('moving a floor yourself also ends the story', await ev(() => !neuroscape.lab.tower.story && document.getElementById('caption').hidden));
@@ -429,6 +440,7 @@ const del = await ev(() => { const iv = neuroscape.lab.trace.intervention; retur
 check('Delete removes that head; the messy result is shown as it is (green 75% -> green 72%)', del.layer === 4 && del.head === 10 && del.before.text === ' green' && del.after.text === ' green' && del.note.startsWith('Floor 4 · head 11 removed: green 75% → green 72%'), del);
 await page.click('#tw-reset'); await sleep(1300);
 
+if (hasServer) {
 // a head that was not recorded goes through the local server
 await ev(() => neuroscape.lab.tower.setHead(2)); await sleep(300);
 const fat = await ev(() => { const sc = neuroscape.lab.tower.scene, arc = sc.arcList.find((a) => !a.self), mid = Math.floor(arc.points.length / 6) * 3;
@@ -441,12 +453,31 @@ const live = await ev(() => { const lab = neuroscape.lab, tr = lab.trace, T = tr
   return { iv: tr.intervention, recorded: lab.recorded().some((r) => r.layer === 4 && r.head === 2), same, title: tr.meta.title, sentences: tr.meta.sentences.map((s) => s.text) }; });
 check('POST /api/intervene: any head can be removed live; layers below it are untouched', live.iv.layer === 4 && live.iv.head === 2 && !live.recorded && live.same > 0.9999 && live.sentences[0] === live.sentences[1], live);
 await page.click('#tw-reset'); await sleep(1000);
+
+// a head of ANOTHER sentence: the removal must be made on that sentence, not on the first one
+await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
+await ev(() => { const t = neuroscape.lab.tower; t.setCompare(true); t.select(neuroscape.lab.trace.lastOf(1)); t.setFloor(9, { animate: false }); }); await sleep(2600);
+const arc2 = await ev(() => { const sc = neuroscape.lab.tower.scene, arc = sc.arcList.find((a) => !a.self), mid = Math.floor(arc.points.length / 6) * 3;
+  const v = neuroscape.camera.position.clone().fromArray(arc.points, mid).project(neuroscape.camera);
+  return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, sel: neuroscape.lab.trace.tokens[sc.selected].sentence }; });
+await page.mouse.click(arc2.x, arc2.y); await sleep(400);
+const arcSel2 = await ev(() => neuroscape.lab.tower.arcSel);
+await page.keyboard.press('Delete');
+await page.waitForFunction(() => neuroscape.lab.trace.intervention, { timeout: 60000 }); await sleep(1200);
+const second = await ev(() => { const lab = neuroscape.lab; return { text: lab.trace.sentence(0).text, same: lab.trace.sentence(1).text, want: lab.base.sentence(1).text, baseSentence: lab.baseSentence, layer: lab.trace.intervention.layer, head: lab.trace.intervention.head }; });
+check('removing a head while looking at the second sentence changes the second sentence, not the first', arc2.sel === 1 && arcSel2 && arcSel2.sentence === 1 && second.text === second.want && second.same === second.want && second.want.startsWith('She deposited') && second.baseSentence === 1 && second.layer === 9 && second.head === arcSel2.head, { arc2, arcSel2, second });
+await page.click('#tw-reset'); await sleep(1800);
+check('Reset then shows that sentence again, side by side with the others', await ev(() => { const t = neuroscape.lab.tower, tr = neuroscape.lab.trace; return !tr.intervention && t.compare && tr.tokens[t.scene.selected].sentence === 1 && tr.meta.sentences.length === 3; }));
+await ev(() => neuroscape.lab.loadExample('repeat')); await sleep(900);
+await ev(() => neuroscape.lab.tower.setFloor(4, { animate: false })); await sleep(700);
+}
 // without the server, only the recorded ones are possible, and the page says so
 const noServer = await ev(async () => { const lab = neuroscape.lab, keep = lab.server; lab.server = null; const ok = await lab.removeHead(9, 3); lab.server = keep;
   return { ok, toast: document.getElementById('toast').textContent, still: !lab.trace.intervention }; });
 check('without the server an unrecorded removal is refused with the list of recorded ones', noServer.ok === false && noServer.still && noServer.toast.includes('floor 2 head 5, floor 1 head 4, floor 4 head 11'), noServer);
 await ev(() => neuroscape.lab.tower.setHead(-1));
 
+if (hasServer) {
 // ------------------------------------------------------------ your own sentence, through the local server
 await page.click('#btn-more'); await sleep(150);
 const canType = await ev(() => !document.getElementById('more-text').disabled);
@@ -462,6 +493,12 @@ check('"Your text" (More menu): a typed sentence is run by the local model and d
 check('a typed sentence has no story (nothing was checked for it) but can be compared', own.story && !own.compare, own);
 await page.keyboard.press('Escape'); await sleep(200);
 check('Esc closes the text row', await ev(() => !document.getElementById('tw-text')));
+} else {
+  await page.click('#btn-more'); await sleep(150);
+  const off = await ev(() => { const b = document.getElementById('more-text'); return { disabled: b.disabled, title: b.title }; });
+  check('static site: "Your text" is switched off and says it needs the local server', off.disabled && off.title.includes('uv run python llm_server.py'), off);
+  await page.keyboard.press('Escape');
+}
 
 // ------------------------------------------------------------ deep links
 await page.goto(`${BASE}/index.html?trace=capital&floor=24&token=3`, { waitUntil: 'load' });
@@ -480,6 +517,18 @@ await page.waitForFunction(() => window.neuroscape?.lab?.trace?.intervention, { 
 await sleep(1500);
 const link3 = await ev(() => ({ iv: neuroscape.lab.trace.intervention, note: document.querySelector('#context .row.note').textContent.replace(/\s+/g, ' ').trim() }));
 check('deep link ?cut=1-4 opens a recorded removal: Tokyo 47% is gone', link3.iv.layer === 1 && link3.iv.head === 3 && link3.note.startsWith('Floor 1 · head 4 removed: Tokyo 47% → a 14%') && link3.note.includes('Tokyo now 0%'), link3);
+
+// links written for the earlier view keep their meaning
+await page.goto(`${BASE}/index.html?mode=llm&trace=repeat&layer=4&attn=1&head=11`, { waitUntil: 'load' });
+await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'repeat', { timeout: 20000 });
+await sleep(1600);
+const old1 = await ev(() => ({ kind: neuroscape.lab.kind, floor: neuroscape.lab.tower.floor, head: neuroscape.lab.tower.scene.head, top: neuroscape.lab.trace.tokens[neuroscape.lab.tower.scene.arcList[0].from].text }));
+check('old link ?mode=llm&layer=4&attn=1&head=11 opens the tower on floor 4 with head 11', old1.kind === 'tower' && old1.floor === 4 && old1.head === 10 && old1.top === ' green', old1);
+await page.goto(`${BASE}/index.html?mode=llm&trace=capital&layer=24&table=1`, { waitUntil: 'load' });
+await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'capital', { timeout: 20000 });
+await sleep(1600);
+const old2 = await ev(() => ({ kind: neuroscape.lab.kind, layer: neuroscape.lab.layer, table: !document.getElementById('lenstable').hidden, rows: document.querySelectorAll('#lenstable tbody tr').length }));
+check('old link ?table=1 still opens the logit-lens table (Space view)', old2.kind === 'space' && Math.abs(old2.layer - 24) < 0.05 && old2.table && old2.rows === 29, old2);
 
 console.log(JSON.stringify(results, null, 1));
 console.log('fps on the tower at dpr 2:', fps);

@@ -175,8 +175,9 @@ export function initChrome(app, tour) {
         if (!help.hidden) help.hidden = true;
         else if (!more.hidden) openMore(false);
         else if (tour.running) tour.stop();
-        else if (lab && app.lab.escape()) { /* the lab had something to close or stop */ }
+        else if (lab && app.lab.stopStory()) { /* Esc first hands control back from a story */ }
         else if (presenting()) setPresent(false);
+        else if (lab && app.lab.escape()) { /* the lab had something to close */ }
         else if (app.rig.mode === 'fly') app.toggleFly();
         else if (!lab) app.clearSelection();
         break;

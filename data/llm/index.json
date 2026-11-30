@@ -12,7 +12,7 @@
     "She deposited the money in the bank",
     "They opened an account at the bank"
    ],
-   "bytes": 177776,
+   "bytes": 177792,
    "interventions": [
     {
      "file": "bank.x7-8.nst",
@@ -54,7 +54,7 @@
     "The capital of France is",
     "The Eiffel Tower is located in the city of"
    ],
-   "bytes": 174008,
+   "bytes": 174024,
    "interventions": [
     {
      "file": "capital.x1-4.nst",
@@ -95,7 +95,7 @@
     "The trophy did not fit in the suitcase because it was too big",
     "The trophy did not fit in the suitcase because it was too small"
    ],
-   "bytes": 285208,
+   "bytes": 285224,
    "interventions": [
     {
      "file": "lookahead.x14-7.nst",
@@ -193,7 +193,7 @@
     "The mattress has a broken spring",
     "Deer drank from the mountain spring"
    ],
-   "bytes": 127960,
+   "bytes": 127976,
    "interventions": [
     {
      "file": "spring.x1-2.nst",

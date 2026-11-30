@@ -168,10 +168,12 @@ const knn = await ev(async () => {
 });
 check('JS neighbours match pipeline knn.u16', knn.overlap > 0.995 && knn.first === knn.n, JSON.stringify(knn));
 
-// ---- 7c. real file input with an image that has no twin in the universe (a UI screenshot)
+// ---- 7c. real file input with an image that has no twin in the universe (a UI screenshot).
+// The file is a fixed fixture: a screenshot taken during the run differs a little every time,
+// and so did the result of this check.
 const countBefore = await ev(() => neuroscape.u.count);
 const input = await page.$('#file');
-await input.uploadFile(`${shots}e2e-honesty.png`);
+await input.uploadFile(new URL('./fixtures/ui-screenshot.png', import.meta.url).pathname);
 await page.waitForFunction((c) => neuroscape.u.count > c, { timeout: 180000 }, countBefore);
 await sleep(3200);
 const up = await ev(() => {

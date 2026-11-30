@@ -80,7 +80,7 @@ Each caption in a story is checked by code against the model (`pipeline/build_ll
 A model has many small parts called attention heads: 16 on each floor. You can switch one off and run the model again.
 
 - Click an arc, then press **Delete**. An arc is the average of 16 heads, so the program picks the head that carries most of it and tells you which.
-- Or choose one from the **Remove a head…** menu. Those runs are recorded, so they work without the server.
+- Or choose one from the **Remove a head…** menu. Those runs are recorded, so they work without the server. They are for the first sentence of each example.
 - The bright tower is the new run. Behind it, from that floor up, is a faint copy of the old run. Short bridges show how much each word changed.
 - One line gives the answer before and after. **Reset** brings the untouched model back.
 
@@ -116,8 +116,9 @@ Search and adding things download the CLIP model once (about 127 MB for text, 17
 - `?trace=bank&floor=9&compare=1` : an example, a floor, compare on
 - `?trace=capital&story=1` : play the story
 - `?trace=repeat&cut=2-5` : floor 2, head 5 removed
+- `?trace=repeat&floor=4&head=11` : one attention head instead of the average
 - `?mode=explore` : the concept map. Also `?select=dog`, `?fusion=doctor,robot&alpha=0.5`, `?lens=nature,technology`, `?q=volcano`, `?layout=pca&honesty=1`, `?tour=1`
-- `?view=space&trace=capital&layer=24` : the earlier Space view
+- `?view=space&trace=capital&layer=24` : the earlier Space view. Old links with `table=1` or `paths=all` also open it.
 - `?nointro=1` skips the map's opening animation. `?debug=1` shows a frame-rate meter.
 
 ## How it is built
@@ -169,7 +170,7 @@ The concept map adds: a point cloud with hand-written size attenuation, one "mor
 - The model has 16 heads of width 128, so 2,048 numbers before they are mapped back to 1,024, with no bias. These sizes are read from the loaded model, not assumed.
 - The attention output is exactly the sum of the 16 heads' parts. Removing a head removes exactly its part and nothing else. Floors below it are identical bit for bit.
 
-Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **134 checks** pass (80 for the tower, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max.
+Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **140 checks** pass (86 for the tower, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max. The tower tests also pass against a plain static server with no model running (81 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 -m http.server 8765`.
 
 Earlier measurements for the concept map are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
 
