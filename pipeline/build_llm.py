@@ -4,8 +4,10 @@ static host (GitHub Pages) without the Python server.
   ../data/llm/index.json      list of examples
   ../data/llm/<id>.nst        one trace each (container format: see llm_trace.pack)
 
-Every trace is a real forward pass of the model; the notes describe what to look for and
-were written after inspecting the summary this script prints.
+Every trace is a real forward pass of the model. Each example also carries a "story": at
+most four short captions, each tied to one floor (layer) and one token. Every claim made in
+a note or a story step is asserted in verify() against the forward pass, over all layers,
+so the text cannot drift away from what the model does.
 
 Run:  uv run python build_llm.py [--model Qwen/Qwen3-0.6B-Base]
 
@@ -21,101 +23,190 @@ import numpy as np
 from common import DATA
 from llm_trace import DEFAULT_MODEL, load_llm, run_sentence, trace
 
+STORY_MAX_STEPS = 4
+STORY_MAX_WORDS = 12
+
+# A story step is {layer, sentence, pos, text} plus an optional 0-based attention "head".
+# `pos` may be negative (counted from the end of the sentence) or a token string; it is
+# resolved to a plain position before it is written to the trace.
 EXAMPLES = [
     {
-        "id": "bank", "title": "One word, three contexts", "focus": " bank",
+        "id": "bank", "title": "One word, three contexts", "focus": " bank", "compare": True,
         "sentences": [
             "The fisherman sat on the river bank",
             "She deposited the money in the bank",
             "They opened an account at the bank",
         ],
-        "note": "All three sentences end in the same token. At layer 0 the three are one point, because an "
-                "embedding knows nothing about context. Scrub the layers: the two money banks stay close "
-                "(cosine never below 0.87) while the river bank drifts away (0.53 at layer 9, about 0.8 at the end).",
+        "note": "All three sentences end in the same token; the two money banks stay close "
+                "(cosine never below 0.87) while the river bank drifts to 0.53 at layer 9 and back to about 0.8.",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "All three sentences end in “bank”. At floor 0 they match."},
+            {"layer": 9, "sentence": 0, "pos": -1, "text": "By floor 9 the river bank is least like the others."},
+            {"layer": 9, "sentence": 1, "pos": -1, "text": "The two money banks stay close on every floor."},
+            {"layer": 28, "sentence": 0, "pos": -1, "text": "At the top the river bank has partly come back."},
+        ],
     },
     {
-        "id": "capital", "title": "Watching an answer form", "focus": " is",
+        "id": "capital", "title": "Watching an answer form", "focus": " is", "compare": False,
         "sentences": [
             "The capital of Japan is",
             "The capital of France is",
             "The Eiffel Tower is located in the city of",
         ],
-        "note": "Select the last token of a sentence and scrub the layers: the logit lens shows what the model "
-                "would predict next if it stopped at that layer. Tokyo and Paris only become the top guess "
-                "around layers 21 to 24 of 28.",
+        "note": "The guess read off each layer only becomes Tokyo or Paris around layers 21 to 24 of 28.",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "Above the last word: the model’s guess for the next one."},
+            {"layer": 19, "sentence": 0, "pos": -1, "text": "Floor 19: it expects a blank, not a city."},
+            {"layer": 24, "sentence": 0, "pos": -1, "text": "Tokyo becomes the top guess at floor 24 and stays."},
+            {"layer": 28, "sentence": 0, "pos": -1, "text": "The top floor is the real answer: Tokyo, 47%."},
+        ],
     },
     {
-        "id": "lookahead", "title": "The model cannot see ahead", "focus": " it",
+        "id": "lookahead", "title": "The model cannot see ahead", "focus": " it", "compare": True,
         "sentences": [
             "The trophy did not fit in the suitcase because it was too big",
             "The trophy did not fit in the suitcase because it was too small",
         ],
-        "note": "The sentences differ only in their last word. A causal model reads left to right, so every "
-                "earlier token, including \"it\", has exactly the same state in both at every layer.",
+        "note": "The sentences differ only in their last word, so every earlier token has exactly the same state in both at every layer.",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": " it", "text": "Two sentences, the same until the last word."},
+            {"layer": 14, "sentence": 0, "pos": " it", "text": "Every earlier word matches exactly, on every floor."},
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "Only “big” and “small” differ: 0.39 alike at floor 0."},
+            {"layer": 28, "sentence": 1, "pos": -1, "text": "Both end with the same guess: a full stop."},
+        ],
     },
     {
-        "id": "repeat", "title": "Copying a pattern with attention", "focus": " blue",
+        "id": "repeat", "title": "Copying a pattern with attention", "focus": " blue", "compare": False,
         "sentences": [
             "red blue green yellow red blue green yellow red blue",
             "Monday Tuesday Wednesday Thursday Friday Saturday",
         ],
-        "note": "The model continues both patterns correctly (green, Sunday). Turn on attention, select a "
-                "token in the repeated part, and step through layers and heads to find the ones that look "
-                "back at the earlier copy of the pattern. Try layer 4, head 11 with the last \"blue\" selected: "
-                "it looks straight at the \"green\" that followed the previous \"blue\".",
+        "note": "The model continues both patterns correctly (green, Sunday); at layer 4, head 11 looks from the last "
+                "\"blue\" straight at the \"green\" that followed the previous one.",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "A repeating pattern: what follows the last “blue”?"},
+            {"layer": 4, "sentence": 0, "pos": -1, "head": 10, "text": "Floor 4, head 11: “blue” looks back at the earlier “green”."},
+            {"layer": 22, "sentence": 0, "pos": -1, "text": "Green becomes the top guess at floor 22."},
+            {"layer": 28, "sentence": 0, "pos": -1, "text": "Top floor, the real answer: green, 75%."},
+        ],
     },
     {
-        "id": "spring", "title": "Three senses of one word", "focus": " spring",
+        "id": "spring", "title": "Three senses of one word", "focus": " spring", "compare": True,
         "sentences": [
             "The flowers bloom every spring",
             "The mattress has a broken spring",
             "Deer drank from the mountain spring",
         ],
-        "note": "Season, coil and water source share one token. Compare their similarity layer by layer in "
-                "the panel: it is measured in the full 1,024 dimensions, not in this 3D view.",
+        "note": "Season, coil and water source share one token; the three are furthest apart around layer 7 and closer again near the top.",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "One word, three meanings: season, coil, water."},
+            {"layer": 7, "sentence": 0, "pos": -1, "text": "Floor 7: season and coil are furthest apart, 0.56."},
+            {"layer": 7, "sentence": 1, "pos": -1, "text": "Coil and water are 0.63 alike here."},
+            {"layer": 27, "sentence": 0, "pos": -1, "text": "Higher up all three drift back together."},
+        ],
     },
     {
-        "id": "agreement", "title": "Singular or plural?", "focus": None,
+        "id": "agreement", "title": "Singular or plural?", "focus": None, "compare": True,
         "sentences": [
             "The dog near the trees",
             "The dogs near the tree",
         ],
-        "note": "The next verb must agree with dog or dogs, not with the nearer noun. Select the last token of "
-                "each sentence and read the logit lens: the model's top guess is \"is\" after the first and "
-                "\"are\" after the second, and you can see at which layer that preference appears.",
+        "note": "The next verb must agree with dog or dogs, not with the nearer noun: the model ends on \"is\" after the first sentence and \"are\" after the second.",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "Which verb comes next: “is” or “are”?"},
+            {"layer": 18, "sentence": 0, "pos": -1, "text": "Floor 18 gets it wrong: “are” after dog … trees."},
+            {"layer": 25, "sentence": 0, "pos": -1, "text": "From floor 25 it settles on “is”, matching dog."},
+            {"layer": 28, "sentence": 1, "pos": -1, "text": "After “dogs … tree” it answers “are”."},
+        ],
     },
 ]
 
 
+def resolve_story(example: dict, runs: list[dict], n_layers: int, n_heads: int) -> list[dict]:
+    """Check the format of a story and turn every `pos` into a plain token position."""
+    story = example.get("story", [])
+    assert len(story) <= STORY_MAX_STEPS, f"{example['id']}: a story has at most {STORY_MAX_STEPS} steps"
+    out = []
+    for step in story:
+        assert set(step) <= {"layer", "sentence", "pos", "text", "head"}, step
+        words = step["text"].split()
+        assert 0 < len(words) <= STORY_MAX_WORDS, f"{example['id']}: {len(words)} words in {step['text']!r}"
+        assert 0 <= step["layer"] <= n_layers, step
+        assert 0 <= step["sentence"] < len(runs), step
+        tokens = runs[step["sentence"]]["tokens"]
+        pos = step["pos"]
+        if isinstance(pos, str):
+            assert tokens.count(pos) == 1, f"{example['id']}: token {pos!r} is not unique in sentence {step['sentence']}"
+            pos = tokens.index(pos)
+        elif pos < 0:
+            pos += len(tokens)
+        assert 0 <= pos < len(tokens), step
+        resolved = {"layer": int(step["layer"]), "sentence": int(step["sentence"]), "pos": int(pos), "text": step["text"]}
+        if "head" in step:
+            assert 0 <= step["head"] < n_heads and step["layer"] >= 1, step
+            resolved["head"] = int(step["head"])
+        out.append(resolved)
+    return out
+
+
 def verify(example_id: str, runs: list[dict], llm) -> None:
-    """Every figure quoted in a note (and in the README and report) is asserted here over ALL
-    layers, so the text cannot drift away from what the model does."""
+    """Every figure quoted in a note or a story step (and in the README and report) is asserted
+    here over ALL layers, so the text cannot drift away from what the model does."""
     L = llm.n_layers
     cos = lambda x, y: float(x @ y / (np.linalg.norm(x) * np.linalg.norm(y)))  # noqa: E731
     last = lambda k, layer: runs[k]["hidden"][layer, -1]                        # noqa: E731
-    top = lambda k: llm.tok.decode([int(runs[k]["lens_id"][-1, -1, 0])])        # noqa: E731
+    guess = lambda k, layer: llm.tok.decode([int(runs[k]["lens_id"][layer, -1, 0])])   # noqa: E731
+    top = lambda k: guess(k, L)                                                 # noqa: E731
+    top_p = lambda k: float(runs[k]["lens_p"][L, -1, 0])                        # noqa: E731
+    pair = lambda a, b: [cos(last(a, layer), last(b, layer)) for layer in range(L + 1)]   # noqa: E731
 
     def stable_from(k):
         ids = runs[k]["lens_id"][:, -1, 0]
         return next(layer for layer in range(L + 1) if (ids[layer:] == ids[-1]).all())
 
     if example_id == "bank":
-        money = [cos(last(1, layer), last(2, layer)) for layer in range(L + 1)]
-        river = [min(cos(last(0, layer), last(1, layer)), cos(last(0, layer), last(2, layer))) for layer in range(L + 1)]
-        assert min(money) >= 0.87, min(money)
-        assert int(np.argmin(river)) == 9 and 0.52 <= min(river) <= 0.54, (np.argmin(river), min(river))
-        assert 0.78 <= river[L] <= 0.84, river[L]
+        money = pair(1, 2)
+        river = [min(a, b) for a, b in zip(pair(0, 1), pair(0, 2))]
+        assert runs[0]["ids"][-1] == runs[1]["ids"][-1] == runs[2]["ids"][-1]                   # step 1: same token
+        assert min(pair(0, 1)[0], pair(0, 2)[0], money[0]) > 0.9999                             # step 1: they match at floor 0
+        assert min(money) >= 0.87, min(money)                                                   # step 3
+        assert int(np.argmin(river)) == 9 and 0.52 <= min(river) <= 0.54, (np.argmin(river), min(river))   # step 2
+        assert 0.78 <= river[L] <= 0.84 and river[L] > min(river) + 0.2, river[L]               # step 4
     elif example_id == "capital":
         assert [top(k) for k in range(3)] == [" Tokyo", " Paris", " Paris"]
         assert all(21 <= stable_from(k) <= 24 for k in range(3)), [stable_from(k) for k in range(3)]
+        assert guess(0, 19).strip("_ ") == "" and "_" in guess(0, 19), guess(0, 19)             # step 2: a blank ...
+        assert float(runs[0]["lens_p"][19, -1, 0]) > 0.8                                         # ... held with confidence
+        assert stable_from(0) == 24                                                             # step 3
+        assert abs(top_p(0) - 0.47) < 0.01, top_p(0)                                            # step 4
     elif example_id == "lookahead":
-        pos = list(runs[0]["tokens"]).index(" it")
-        assert min(cos(runs[0]["hidden"][layer, pos], runs[1]["hidden"][layer, pos]) for layer in range(L + 1)) > 0.99999
+        k = len(runs[0]["ids"]) - 1
+        assert (runs[0]["ids"][:k] == runs[1]["ids"][:k]).all() and runs[0]["ids"][k] != runs[1]["ids"][k]   # step 1
+        worst = min(cos(runs[0]["hidden"][layer, p], runs[1]["hidden"][layer, p]) for layer in range(L + 1) for p in range(k))
+        assert worst > 0.99999, worst                                                           # step 2
+        assert [runs[0]["tokens"][-1], runs[1]["tokens"][-1]] == [" big", " small"]
+        assert abs(pair(0, 1)[0] - 0.39) < 0.01, pair(0, 1)[0]                                  # step 3
+        assert top(0) == top(1) == "."                                                          # step 4
     elif example_id == "repeat":
         assert [top(0), top(1)] == [" green", " Sunday"]
-        assert runs[0]["tokens"][6] == " green" and runs[0]["attn"][3, 10, 9, 6] > 0.65     # layer 4, head 11
+        assert runs[0]["tokens"][6] == " green" and runs[0]["tokens"][5] == runs[0]["tokens"][-1] == " blue"
+        assert runs[0]["attn"][3, 10, 9, 6] > 0.65                                              # step 2: layer 4, head 11
+        assert stable_from(0) == 22                                                             # step 3
+        assert abs(top_p(0) - 0.75) < 0.01, top_p(0)                                            # step 4
+    elif example_id == "spring":
+        assert runs[0]["ids"][-1] == runs[1]["ids"][-1] == runs[2]["ids"][-1]                   # step 1: one token
+        season_coil, season_water, coil_water = pair(0, 1), pair(0, 2), pair(1, 2)
+        assert min(season_coil[0], season_water[0], coil_water[0]) > 0.9999
+        assert int(np.argmin(season_coil)) == 7 and abs(season_coil[7] - 0.56) < 0.01, (np.argmin(season_coil), season_coil[7])   # step 2
+        assert abs(coil_water[7] - 0.63) < 0.01, coil_water[7]                                  # step 3
+        assert all(p[27] > p[7] + 0.2 for p in (season_coil, season_water, coil_water))         # step 4
+        assert int(np.argmin([min(a, b, c) for a, b, c in zip(season_coil, season_water, coil_water)])) == 7   # the note
     elif example_id == "agreement":
-        assert [top(0), top(1)] == [" is", " are"]
+        assert [top(0), top(1)] == [" is", " are"]                                              # steps 3 and 4
+        assert guess(0, 18) == " are"                                                           # step 2: wrong at floor 18
+        assert stable_from(0) == 25                                                             # step 3
+    else:
+        raise AssertionError(f"no checks written for example {example_id!r}")
 
 
 def main():
@@ -130,31 +221,25 @@ def main():
 
     index = []
     for ex in EXAMPLES:
-        blob = trace(llm, ex["sentences"], ex["title"], ex["note"], ex["focus"])
+        runs = [run_sentence(llm, s) for s in ex["sentences"]]
+        verify(ex["id"], runs, llm)
+        story = resolve_story(ex, runs, llm.n_layers, llm.n_heads)
+        blob = trace(llm, ex["sentences"], ex["title"], ex["note"], ex["focus"], story=story, compare=ex["compare"])
+        assert len(blob) < 2_000_000, f"{ex['id']}: {len(blob)} bytes"
         (out / f"{ex['id']}.nst").write_bytes(blob)
         index.append({"id": ex["id"], "title": ex["title"], "sentences": ex["sentences"], "bytes": len(blob)})
-        verify(ex["id"], [run_sentence(llm, s) for s in ex["sentences"]], llm)
 
         # Summary for a human to read before trusting the notes above.
         print(f"\n== {ex['id']}: {ex['title']}  ({len(blob) / 1e3:.0f} kB)")
-        runs = [run_sentence(llm, s) for s in ex["sentences"]]
         L = llm.n_layers
         for s, r in zip(ex["sentences"], runs):
             top = ", ".join(f"{llm.tok.decode([int(i)])!r} {p:.2f}" for i, p in zip(r["lens_id"][-1, -1, :3], r["lens_p"][-1, -1, :3]))
             ids = r["lens_id"][:, -1, 0]
             first = next((layer for layer in range(L + 1) if (ids[layer:] == ids[-1]).all()), L)
             print(f"   \"{s}\" [{len(r['ids'])} tokens] -> {top}   (top-1 stable from layer {first})")
-        focus_id = llm.tok.encode(ex["focus"], add_special_tokens=False) if ex["focus"] else []
-        if len(focus_id) == 1:
-            where = [(k, int(np.where(r["ids"] == focus_id[0])[0][-1])) for k, r in enumerate(runs) if focus_id[0] in r["ids"]]
-            cos = lambda x, y: float(x @ y / (np.linalg.norm(x) * np.linalg.norm(y)))  # noqa: E731
-            for a in range(len(where)):
-                for b in range(a + 1, len(where)):
-                    (ka, pa), (kb, pb) = where[a], where[b]
-                    row = " ".join(f"{layer}:{cos(runs[ka]['hidden'][layer, pa], runs[kb]['hidden'][layer, pb]):.2f}" for layer in (0, 4, 8, 12, 16, 20, 24, L))
-                    print(f"   cos {ex['focus']!r} s{ka + 1} vs s{kb + 1}: {row}")
-        elif ex["focus"]:
-            print(f"   note: focus {ex['focus']!r} is {len(focus_id)} tokens")
+        for step in story:
+            tok = runs[step["sentence"]]["tokens"][step["pos"]]
+            print(f"   story  floor {step['layer']:2d}, sentence {step['sentence'] + 1}, {tok!r}: {step['text']}")
 
     (out / "index.json").write_text(json.dumps({
         "model": llm.model_id, "nLayers": llm.n_layers, "nHeads": llm.n_heads, "dim": llm.dim, "examples": index,

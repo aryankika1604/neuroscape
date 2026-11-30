@@ -1,8 +1,8 @@
 // A "trace" is everything recorded from one run of the language model over a few
-// sentences (see pipeline/llm_trace.py): 3D positions of every token at every layer in
-// one shared projection, cosine similarities computed in the full hidden dimension,
-// attention weights, and the logit-lens read-out. This module only decodes and indexes
-// that file; it never invents or adjusts values.
+// sentences (see pipeline/llm_trace.py): how much every token changed from layer to layer,
+// cosine similarities computed in the full hidden dimension, attention weights, the
+// logit-lens read-out, and 3D positions in one shared projection (used by the Space view).
+// This module only decodes and indexes that file; it never invents or adjusts values.
 //
 // Written with AI assistance (Claude Code).
 
@@ -12,7 +12,7 @@ export function parseTrace(buffer) {
   const view = new DataView(buffer);
   const jsonLength = view.getUint32(0, true);
   const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, jsonLength)));
-  if (meta.format !== 1) throw new Error('Unknown trace format');
+  if (meta.format !== 2) throw new Error('This trace file is from an older version: rebuild it with pipeline/build_llm.py');
   let dataStart = 4 + jsonLength;
   dataStart += (8 - (dataStart % 8)) % 8;
   const arrays = {};
@@ -47,6 +47,27 @@ export class Trace {
   positions(mode) { return mode === 'raw' ? this.arrays.posRaw : this.arrays.posCentred; }
 
   norm(layer, i) { return this.arrays.norms[layer * this.N + i]; }
+
+  /**
+   * How much token i changed between layer - 1 and layer: 1 - cosine of the two states in the
+   * full hidden dimension. Layer 0 is the input and has nothing below it, so it returns 0.
+   */
+  change(layer, i) { return layer < 1 ? 0 : this.arrays.change[(layer - 1) * this.N + i]; }
+
+  /** The same change as an angle in degrees: how far the state's direction turned. */
+  turn(layer, i) { return Math.acos(Math.min(1, Math.max(-1, 1 - this.change(layer, i)))) * 180 / Math.PI; }
+
+  /** Top of the one linear scale used to draw `turn` (degrees). First tokens are left out when it is chosen. */
+  get turnScale() { return this.meta.change.scaleDeg; }
+
+  /** Guided reading of the example: [{ layer, sentence, pos, text, head? }] (may be empty). */
+  get story() { return this.meta.story ?? []; }
+
+  /** Index of the token at position `pos` of sentence k. */
+  at(k, pos) { return this.meta.sentences[k].start + pos; }
+
+  /** The last token of sentence k: the one whose next word the model is about to predict. */
+  lastOf(k) { const s = this.meta.sentences[k]; return s.start + s.tokens.length - 1; }
 
   meanNorm(layer) {
     // mean over tokens that are not first in their sentence (the first position is an outlier)
@@ -106,6 +127,17 @@ export class Trace {
     }
     return { T, data: out };
   }
+}
+
+/** True when a token continues the word before it (no leading space, not the first token). */
+export function continuesWord(text, pos) {
+  return pos > 0 && !/^[\s]/.test(text) && /^[\p{L}\p{N}]/u.test(text);
+}
+
+/** A token as plain reading text: the leading space is layout, not content. */
+export function plainToken(text) {
+  const t = text.replace(/\n/g, '↵').trim();
+  return t === '' ? '␣' : t;
 }
 
 /** Visible form of a token: leading spaces and newlines made explicit. */

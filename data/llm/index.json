@@ -12,7 +12,7 @@
     "She deposited the money in the bank",
     "They opened an account at the bank"
    ],
-   "bytes": 174784
+   "bytes": 177760
   },
   {
    "id": "capital",
@@ -22,7 +22,7 @@
     "The capital of France is",
     "The Eiffel Tower is located in the city of"
    ],
-   "bytes": 171160
+   "bytes": 173992
   },
   {
    "id": "lookahead",
@@ -31,7 +31,7 @@
     "The trophy did not fit in the suitcase because it was too big",
     "The trophy did not fit in the suitcase because it was too small"
    ],
-   "bytes": 281720
+   "bytes": 285192
   },
   {
    "id": "repeat",
@@ -40,7 +40,7 @@
     "red blue green yellow red blue green yellow red blue",
     "Monday Tuesday Wednesday Thursday Friday Saturday"
    ],
-   "bytes": 122872
+   "bytes": 125112
   },
   {
    "id": "spring",
@@ -50,7 +50,7 @@
     "The mattress has a broken spring",
     "Deer drank from the mountain spring"
    ],
-   "bytes": 125392
+   "bytes": 127944
   },
   {
    "id": "agreement",
@@ -59,7 +59,7 @@
     "The dog near the trees",
     "The dogs near the tree"
    ],
-   "bytes": 55296
+   "bytes": 56912
   }
  ]
 }

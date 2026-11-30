@@ -43,6 +43,30 @@ check('lab opens with a real trace', entered.active && entered.n === 22 && enter
 check('universe hidden while in the lab', entered.universeHidden, entered);
 check('local server detected', entered.server, entered);
 
+// ---- recorded data the tower is drawn from: change between layers, and the story
+const data = await ev(() => {
+  const tr = neuroscape.lab.trace, c = tr.meta.change;
+  let clipped = 0, floor1Smallest = Infinity, laterLargest = 0, zero0 = 0;
+  for (const t of tr.tokens) {
+    zero0 += tr.turn(0, t.index);
+    if (t.pos === 0) continue;
+    floor1Smallest = Math.min(floor1Smallest, tr.turn(1, t.index));
+    for (let l = 1; l <= tr.L; l++) { if (tr.turn(l, t.index) > tr.turnScale) clipped++; if (l > 1) laterLargest = Math.max(laterLargest, tr.turn(l, t.index)); }
+  }
+  let firstStill = 0;
+  if (c.firstStill) for (const t of tr.tokens) if (t.pos === 0) for (let l = c.firstStill[0]; l <= c.firstStill[1]; l++) firstStill = Math.max(firstStill, tr.turn(l, t.index));
+  const story = tr.story, A = tr.attention(0, 9, -1);
+  let rowSum = 0; for (let j = 0; j < A.T; j++) rowSum += A.data[(A.T - 1) * A.T + j];
+  return { format: tr.meta.format, n: tr.arrays.change.length, expect: tr.L * tr.N, scale: tr.turnScale, clipped, floor1Smallest, laterLargest, zero0, still: c.firstStill, firstStill,
+    steps: story.length, words: Math.max(...story.map((s) => s.text.split(/\s+/).length)),
+    valid: story.every((s) => s.layer >= 0 && s.layer <= tr.L && s.sentence < tr.meta.sentences.length && s.pos < tr.sentence(s.sentence).tokens.length),
+    stepToken: story.map((s) => tr.tokens[tr.at(s.sentence, s.pos)].text), rowSum };
+});
+check('trace carries the change between layers on one scale', data.format === 2 && data.n === data.expect && data.clipped === 0 && data.zero0 === 0 && data.scale >= 85 && data.scale <= 95, data);
+check('floor 1 is the largest step; the first token is still where the trace says', data.floor1Smallest > data.laterLargest && data.still && data.firstStill < 1, data);
+check('story: at most 4 steps of at most 12 words, each on a real token', data.steps >= 1 && data.steps <= 4 && data.words <= 12 && data.valid && data.stepToken.every((t) => t === ' bank'), data);
+check('attention averaged over heads is a distribution', Math.abs(data.rowSum - 1) < 0.03, data);
+
 // ---- context comparison: same token id, different contexts
 const bank = await ev(() => {
   const tr = neuroscape.lab.trace, sc = neuroscape.lab.scene;

@@ -7,6 +7,7 @@ Hugging Face Transformers and records, for one or more sentences:
   * the attention weights of every layer and head
   * a logit-lens reading (final norm + unembedding applied to every layer)
   * cosine similarities between tokens in the original hidden dimension
+  * how much every token's state changed from one layer to the next ("change")
   * 3D positions from ONE projection matrix shared by all layers and sentences
 
 Nothing here is simulated: every number written comes from a forward pass.
@@ -177,7 +178,67 @@ def cosine_matrices(hidden: np.ndarray, fit_mask: np.ndarray):
     return cos(hidden), cos(hidden - mean_l)
 
 
-def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus: str | None = None) -> bytes:
+def change_matrix(hidden: np.ndarray) -> np.ndarray:
+    """How much every token's state changed from the layer below, in the full hidden dimension.
+
+    hidden [L+1, N, D]  ->  change [L, N], change[l - 1, i] = 1 - cosine(state[l, i], state[l - 1, i])
+
+    0 means the direction did not move at all, 1 means the new state is at right angles to the
+    old one. It measures the change of direction only; growth in length is in `norms`.
+    """
+    h = hidden.astype(np.float64)
+    unit = h / (np.linalg.norm(h, axis=-1, keepdims=True) + 1e-12)
+    with np.errstate(all="ignore"):
+        cos = (unit[1:] * unit[:-1]).sum(-1)
+    return (1.0 - cos).astype(np.float32)
+
+
+def change_degrees(change: np.ndarray) -> np.ndarray:
+    """The same quantity as an angle: arccos(1 - change), in degrees."""
+    return np.degrees(np.arccos(np.clip(1.0 - change.astype(np.float64), -1.0, 1.0)))
+
+
+FROZEN_DEG = 1.0         # a state that turns less than this in a layer is called "still"
+
+
+def change_summary(change: np.ndarray, first: np.ndarray) -> dict:
+    """The one scale the viewer uses for `change`, and what the first token does.
+
+    Measured on the recorded examples (see check_llm.py): from layer 0 to layer 1 every token
+    turns by roughly 80 to 90 degrees; after that a typical step is about 20 degrees and the
+    largest about 50. Shown as an angle, both ranges are readable on ONE linear scale with no
+    clipping, so the scale is simply 0 to the largest angle in the trace (rounded up).
+
+    The first token of a sentence is a known outlier: its length explodes after a few layers
+    and it then stops turning almost completely. It is recorded as it is, but it is left out
+    when the scale is chosen, and the layers where it is still are reported so the viewer can
+    say so.
+    """
+    deg = change_degrees(change)                                              # [L, N]
+    rest = deg[:, ~first] if (~first).any() else deg
+    still = (deg[:, first].max(1) < FROZEN_DEG) if first.any() else np.zeros(len(deg), bool)
+    best, run = None, None
+    for k, flag in enumerate(list(still) + [False]):                          # longest run of still layers
+        if flag and run is None:
+            run = k
+        if not flag and run is not None:
+            if best is None or k - run > best[1] - best[0] + 1:
+                best = (run, k - 1)
+            run = None
+    return {
+        "scaleDeg": float(np.ceil(rest.max())),
+        "medianDeg": round(float(np.median(rest)), 1),
+        "floor1Deg": [round(float(rest[0].min()), 1), round(float(rest[0].max()), 1)],
+        "laterMaxDeg": round(float(rest[1:].max()), 1) if len(rest) > 1 else 0.0,
+        "scaleExcludesFirst": bool(first.any() and (~first).any()),
+        # layers (1-based, inclusive) where every first token turns by less than FROZEN_DEG
+        "firstStill": [int(best[0]) + 1, int(best[1]) + 1] if best else None,
+        "stillDeg": FROZEN_DEG,
+    }
+
+
+def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus: str | None = None,
+          story: list[dict] | None = None, compare: bool = False) -> bytes:
     """Run the sentences and pack everything the viewer needs into one binary container."""
     sentences = [s.strip() for s in sentences if s.strip()][:MAX_SENTENCES]
     if not sentences:
@@ -194,6 +255,7 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
     pos_c, pos_r, explained = shared_projection(hidden, fit_mask)
     cos_raw, cos_c = cosine_matrices(hidden, fit_mask)
     norms = np.linalg.norm(hidden, axis=-1).astype(np.float32)               # [L+1, N]
+    change = change_matrix(hidden)                                           # [L, N]
 
     # vocabulary strings needed by the logit lens, sent once
     lens_ids = np.concatenate([r["lens_id"] for r in runs], axis=1)          # [L+1, N, K]
@@ -203,7 +265,7 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
     lens_local = np.vectorize(remap.get)(lens_ids).astype(np.uint16)
 
     arrays = {
-        "posCentred": pos_c, "posRaw": pos_r, "norms": norms,
+        "posCentred": pos_c, "posRaw": pos_r, "norms": norms, "change": change,
         "cosRaw": np.round(cos_raw * 32767).astype(np.int16),
         "cosCentred": np.round(cos_c * 32767).astype(np.int16),
         "lensP": np.concatenate([r["lens_p"] for r in runs], axis=1).astype(np.float32),
@@ -214,9 +276,12 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
         arrays[f"attn{k}"] = np.round(r["attn"] * 255).astype(np.uint8)      # [L, H, T, T]
 
     meta = {
-        "format": 1, "model": llm.model_id, "nLayers": llm.n_layers, "nHeads": llm.n_heads,
+        "format": 2, "model": llm.model_id, "nLayers": llm.n_layers, "nHeads": llm.n_heads,
         "dim": llm.dim, "topK": TOPK, "radius": RADIUS, "count": int(n),
         "title": title, "note": note, "focus": focus,
+        "change": change_summary(change, first),
+        # a short guided reading of the example: [{layer, sentence, pos, text, head?}]
+        "story": story or [], "storyCompare": bool(compare),
         "explained": [round(float(x), 4) for x in explained],
         "fitExcludesFirst": bool(first.any() and (fit_mask != True).any()),  # noqa: E712
         "sentences": [{
@@ -246,3 +311,16 @@ def pack(meta: dict, arrays: dict[str, np.ndarray]) -> bytes:
     head = struct.pack("<I", len(js)) + js
     head += b"\0" * ((-len(head)) % 8)
     return head + b"".join(blobs)
+
+
+def unpack(blob: bytes) -> tuple[dict, dict[str, np.ndarray]]:
+    """Read a container written by pack(). Used by the checks to test what the viewer will load."""
+    (n,) = struct.unpack_from("<I", blob, 0)
+    meta = json.loads(blob[4:4 + n].decode("utf-8"))
+    start = 4 + n
+    start += (-start) % 8
+    arrays = {}
+    for name, a in meta["arrays"].items():
+        count = int(np.prod(a["shape"])) if a["shape"] else 1
+        arrays[name] = np.frombuffer(blob, dtype=a["dtype"], count=count, offset=start + a["offset"]).reshape(a["shape"])
+    return meta, arrays

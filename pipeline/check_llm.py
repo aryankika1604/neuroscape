@@ -13,7 +13,8 @@ import sys
 import numpy as np
 import torch
 
-from llm_trace import DEFAULT_MODEL, cosine_matrices, final_norm, load_llm, run_sentence, shared_projection
+from llm_trace import (DEFAULT_MODEL, FROZEN_DEG, change_degrees, change_matrix, change_summary, cosine_matrices,
+                       final_norm, load_llm, run_sentence, shared_projection, trace, unpack)
 
 errors: list[str] = []
 
@@ -74,6 +75,43 @@ def main():
     k = len(p1["ids"]) - 1
     check((p1["ids"][:k] == p2["ids"][:k]).all() and np.allclose(p1["hidden"][:, :k], p2["hidden"][:, :k], atol=1e-4),
           "identical prefixes give identical states at every layer (the model cannot see ahead)")
+
+    print("change between layers (tower: glow and column thickness)")
+    ch = change_matrix(a["hidden"])
+    check(ch.shape == (L, T), f"one value per layer 1..{L} and token: {ch.shape}")
+    with torch.no_grad():                                   # the same quantity computed independently in torch, in float64
+        h = torch.tensor(a["hidden"], dtype=torch.float64)
+        ref = 1 - torch.nn.functional.cosine_similarity(h[1:], h[:-1], dim=-1)
+    check(np.allclose(ch, ref.numpy(), atol=1e-5), "change = 1 - cosine(state[l], state[l-1]) in the full hidden dimension")
+    check(bool((ch > -1e-6).all() and (ch < 2 + 1e-6).all()), "every value lies in [0, 2]")
+    deg = change_degrees(ch)
+    first_mask = np.zeros(T, bool)
+    first_mask[0] = True
+    summary = change_summary(ch, first_mask)
+    check(summary["scaleDeg"] == float(np.ceil(deg[:, 1:].max())) and summary["scaleExcludesFirst"],
+          f"the scale is the largest angle among non-first tokens, rounded up: {summary['scaleDeg']:.0f} degrees")
+    check(bool((deg[:, 1:] <= summary["scaleDeg"]).all()), "no non-first token is clipped by the scale")
+    check(deg[0, 1:].min() > deg[1:, 1:].max(),
+          f"layer 1 is the largest step for every non-first token ({deg[0, 1:].min():.0f}-{deg[0, 1:].max():.0f} degrees; later at most {deg[1:, 1:].max():.0f})")
+    still = summary["firstStill"]
+    check(still is not None and still[0] <= 4 and still[1] >= 26 and bool((deg[still[0] - 1:still[1], 0] < FROZEN_DEG).all()),
+          f"the first token turns less than {FROZEN_DEG:g} degree per layer on layers {still[0]}..{still[1]}" if still else "the first token has a still range")
+
+    print("attention averaged over heads (tower: arcs)")
+    mean = at.mean(1)                                       # [L, T, T]
+    check(np.allclose(mean.sum(-1), 1, atol=1e-4), "the mean over heads is still a distribution: every row sums to 1")
+    stored = np.round(at * 255).astype(np.uint8).astype(np.float64) / 255          # what the trace file keeps
+    check(np.abs(stored.mean(1) - mean).max() < 0.5 / 255 + 1e-9, "8-bit storage moves a head-average by less than 0.002")
+    sink = mean[3:, -1, 0]
+    print(f"        share of the last token's averaged attention that goes to the FIRST token, layers 4..{L}: "
+          f"{sink.min():.2f} to {sink.max():.2f} (median {np.median(sink):.2f})")
+
+    print("trace file")
+    blob = trace(llm, ["The fisherman sat on the river bank", "She deposited the money in the bank"])
+    meta, arrays = unpack(blob)
+    check(meta["format"] == 2 and arrays["change"].shape == (L, meta["count"]), "format 2 with a [L, N] change array")
+    check(np.allclose(arrays["change"][:, :T], ch, atol=1e-6), "the stored change equals the one checked above")
+    check(len(blob) < 2_000_000, f"the file is {len(blob) / 1e3:.0f} kB (limit 2 MB)")
 
     # ------------------------------------------------------------ measurements
     print("\nmeasurements (these chose the viewer's defaults)")
