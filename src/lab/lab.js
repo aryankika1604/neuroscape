@@ -115,6 +115,15 @@ export class Lab {
     this.kind = kind;
     this.playing = false;
     if (this.active) this._showKind();
+    bus.emit('labkind', kind);
+  }
+
+  /** Esc: close or stop whatever is in the way. Returns false if there was nothing to do. */
+  escape() {
+    if (this.kind === 'tower') return this.tower.escape();
+    if (this.scene.selected < 0) return false;
+    this.select(-1);
+    return true;
   }
 
   /** Put the camera back where the current view starts. */
@@ -131,6 +140,7 @@ export class Lab {
       this.server = res.ok ? await res.json() : null;
       if (!this.server?.ok) this.server = null;
     } catch { this.server = null; }
+    bus.emit('labserver', this.server);
     if (this.active) this.renderContext();
   }
 
@@ -298,7 +308,7 @@ export class Lab {
     if (!this.active) return;
     if (this.kind === 'tower') { this.tower.render(); return; }
     const tr = this.trace, sc = this.scene;
-    if (!tr) { this.el.classList.remove('wide'); this.el.innerHTML = '<div class="row muted">Loading model activations…</div>'; this.el.hidden = false; return; }
+    if (!tr) { this.el.innerHTML = '<div class="row muted">Loading model activations…</div>'; this.el.hidden = false; return; }
     const ex = this.index?.examples ?? [];
     const options = ex.map((e) => `<option value="${esc(e.id)}"${e.id === this.exampleId ? ' selected' : ''}>${esc(e.title)}</option>`).join('')
       + (this.exampleId ? '' : '<option value="" selected>Your text</option>');
@@ -338,7 +348,6 @@ export class Lab {
     this.side.hidden = false;
 
     // bottom bar: the layer slider
-    this.el.classList.remove('wide');
     this.el.innerHTML = `
       <div class="row">
         <label>Layer</label>

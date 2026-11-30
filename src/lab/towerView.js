@@ -1,12 +1,12 @@
 // Controller for the tower view of the LLM Lab: camera poses, floor travel, input,
 // the layer ruler, the sentence written along the bottom, the next-word guess beside
-// every floor, the legend, the token drawer and the control strip.
+// every floor, the legend, the token drawer, story mode and the control strip.
 // The 3D objects themselves are in tower.js.
 //
 // Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
-import { escapeHtml as esc } from '../core/state.js';
+import { bus, escapeHtml as esc } from '../core/state.js';
 import { Picker } from '../interact/picker.js';
 import { toast } from '../ui/chrome.js';
 import { plainToken, showToken } from './trace.js';
@@ -39,12 +39,15 @@ export class TowerView {
     this.guesses = [];              // label entries: the next-word guess beside every floor
     this.drawerOpen = false;
     this.compare = false;           // one tower per sentence, side by side
+    this.story = null;              // { i, wait } while the example's story is playing
+    this.textOpen = false;          // the "your text" row of the strip
     this._whole = -1;
     this._drawerKey = '';
 
     this.el = document.getElementById('context');
     this.panel = document.getElementById('panel');
     this.legend = document.getElementById('twlegend');
+    this.caption = document.getElementById('caption');
     this.ruler = document.getElementById('ruler');
     this.ruler.addEventListener('click', (e) => {
       const f = e.target.closest('[data-f]');
@@ -56,6 +59,12 @@ export class TowerView {
     this._wheel = { acc: 0, last: 0, locked: false };
     document.addEventListener('wheel', (e) => this._onWheel(e), { capture: true, passive: false });
     window.addEventListener('keydown', (e) => this._onKey(e));
+
+    // the free screen area changes when the controls are hidden or the window is resized
+    let pending = 0;
+    const refit = () => { clearTimeout(pending); pending = setTimeout(() => this.refit(), 120); };
+    bus.on('present', refit);
+    window.addEventListener('resize', refit);
   }
 
   get trace() { return this.lab.trace; }
@@ -69,7 +78,7 @@ export class TowerView {
     this.ruler.hidden = !on || !this.trace;
     this.legend.hidden = true;
     this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
-    if (!on) { this.playing = false; return; }
+    if (!on) { this.playing = false; this.stopStory(); return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
   }
@@ -94,6 +103,7 @@ export class TowerView {
     this.floorTarget = this.camFloor = this.scene.floor = 0;
     this.playing = false;
     this.drawerOpen = false;
+    this.stopStory();
     this.select(trace.lastOf(0));
     if (!this.visible) return;
     this.scene.group.visible = true;
@@ -115,9 +125,9 @@ export class TowerView {
   _free(drawer = false) {
     const dock = document.getElementById('dock'), bar = document.getElementById('topbar');
     const { width, height } = this.app.view;
-    const wide = width > 900;
+    const wide = width > 900 && !document.body.classList.contains('present');     // nothing to keep clear of when presenting
     return {
-      top: bar && !bar.hidden ? bar.offsetHeight : 0, bottom: dock && !dock.hidden ? dock.offsetHeight : 0,
+      top: bar ? bar.offsetHeight : 0, bottom: (dock ? dock.offsetHeight : 0) + (this.story ? 70 : 0),    // a caption sits above the strip
       left: wide ? 56 : 0, right: wide ? (drawer ? 324 : 56) : 0, width, height,
     };
   }
@@ -178,6 +188,12 @@ export class TowerView {
     return many ? this._fitPose(min, max, 22 * DEG, 38 * DEG, true) : this._fitPose(min, max, this._azimuth(), 17 * DEG, true);
   }
 
+  /** Frame the current pose again (after the free screen area has changed). */
+  refit() {
+    if (!this.visible || !this.lab.active || !this.trace || this.app.rig.mode !== 'orbit') return;
+    if (this.pose === 'floor') this._enterFloor(this.floor, 0.6); else this.overview(0.6);
+  }
+
   _enterFloor(l, duration = 1.0) {
     const p = this._floorPose(l);
     this.pose = 'floor';
@@ -189,7 +205,12 @@ export class TowerView {
   // ----------------------------------------------------------------- floors
 
   /** Go to a floor. From the overview the camera flies in; after that it glides one floor at a time. */
-  setFloor(l, { animate = true } = {}) {
+  setFloor(l, opts) {
+    this.stopStory();                                          // the viewer has taken over
+    this._setFloor(l, opts);
+  }
+
+  _setFloor(l, { animate = true } = {}) {
     if (!this.trace) return;
     const next = Math.min(this.trace.L, Math.max(0, Math.round(l)));
     this.playing = false;
@@ -203,6 +224,7 @@ export class TowerView {
   /** Ride from the bottom floor to the top. */
   play(rate = 1.6) {
     if (!this.trace) return;
+    this.stopStory();
     if (this.playing) { this.playing = false; return; }
     this.playRate = rate;
     if (this.floorTarget >= this.trace.L - 1e-3) { this.floorTarget = 0; this.pose = 'overview'; }
@@ -225,10 +247,62 @@ export class TowerView {
     this.scene.selected = token;
     for (const w of [...this.words, ...this.copies]) w.cls = w.token === token ? `${w.base} sel` : w.base;
     if (typeof hit !== 'number') {
+      this.stopStory();
       this.drawerOpen = true;
       if (hit.layer !== this.floor) this.setFloor(hit.layer);
     }
     this._legend();
+  }
+
+  // ------------------------------------------------------------------ story
+
+  /**
+   * Play the example's story: each step shows its one-line caption while the camera goes to
+   * the step's floor and the step's token is selected. Esc, or any move of the viewer's own,
+   * hands control back.
+   */
+  startStory() {
+    if (!this.trace?.story.length) return;
+    this.playing = false;
+    this.story = { i: -1, wait: 0 };
+    this._storyStep(0);
+    this.render();
+  }
+
+  _storyStep(i) {
+    const tr = this.trace, step = tr.story[i];
+    this.story.i = i;
+    this.story.wait = 6.5;                                     // seconds, counted once the camera has arrived
+    this.drawerOpen = false;
+    this.setCompare(tr.meta.storyCompare || step.sentence > 0 || this.compare);
+    this.select(tr.at(step.sentence, step.pos));
+    this.setHead(step.head ?? -1);
+    this._setFloor(step.layer);
+    this.caption.innerHTML = `<span>${esc(step.text)}</span><small>${i + 1} of ${tr.story.length} · Esc to take over</small>`;
+    this.caption.hidden = false;
+  }
+
+  stopStory() {
+    if (!this.story) return;
+    this.story = null;
+    this.caption.hidden = true;
+    this.render();
+  }
+
+  /** Esc: stop the story, else close the drawer or the text row. False if there was nothing to do. */
+  escape() {
+    if (this.story) { this.stopStory(); return true; }
+    if (this.textOpen) { this.textOpen = false; this.render(); return true; }
+    if (this.drawerOpen) { this.select(-1); return true; }
+    return false;
+  }
+
+  /** Show the row where a sentence can be typed and run through the model (local server only). */
+  openText() {
+    if (!this.lab.server) { toast('Typing your own sentence needs the local server: cd pipeline && uv run python llm_server.py', 6000); return; }
+    this.textOpen = true;
+    this.render();
+    this.el.querySelector('#tw-text')?.focus();
   }
 
   /** Which attention head the arcs show: 0-based, or -1 for the mean of all heads. */
@@ -295,7 +369,8 @@ export class TowerView {
       case 'o': case 'O': this.overview(); break;
       case ']': this.setHead(this.scene.head + 1); break;
       case '[': this.setHead(this.scene.head - 1); break;
-      case 'c': case 'C': this.setCompare(!this.compare); break;
+      case 'c': case 'C': this.stopStory(); this.setCompare(!this.compare); break;
+      case 's': case 'S': if (this.story) this.stopStory(); else this.startStory(); break;
       default: return;
     }
     e.preventDefault();
@@ -351,6 +426,12 @@ export class TowerView {
       this.floorTarget = Math.min(tr.L, this.floorTarget + dt * this.playRate);
       if (this.floorTarget >= tr.L) this.playing = false;
     }
+    if (this.story && !rig.travel) {
+      this.story.wait -= dt;
+      if (this.story.wait <= 0) {
+        if (this.story.i + 1 < tr.story.length) this._storyStep(this.story.i + 1); else this.stopStory();
+      }
+    }
     const k = 1 - Math.exp(-dt * 9);
     const ease = (from, to) => (Math.abs(to - from) < 1e-3 ? to : from + (to - from) * k);
     sc.floor = ease(sc.floor, this.floorTarget);
@@ -393,8 +474,6 @@ export class TowerView {
     const ex = this.lab.index?.examples ?? [];
     const options = ex.map((e) => `<option value="${esc(e.id)}"${e.id === this.lab.exampleId ? ' selected' : ''}>${esc(e.title)}</option>`).join('')
       + (this.lab.exampleId ? '' : '<option value="" selected>Your text</option>');
-
-    this.el.classList.remove('wide');
     this.el.innerHTML = `
       <div class="row tower">
         <select id="tw-example" aria-label="Example" title="Recorded runs of the model">${options}</select>
@@ -402,14 +481,19 @@ export class TowerView {
         <span class="title" id="tw-floor"></span>
         <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
         <button id="tw-play" class="primary" title="Ride from the bottom floor to the top (Space)">Play</button>
+        <button id="tw-story" class="${this.story ? 'active' : ''}" ${tr.story.length ? '' : 'disabled'} title="A guided reading of this example in ${tr.story.length || 'a few'} short steps (S). Every caption is checked against the model.">${this.story ? 'Stop story' : 'Story'}</button>
         <button id="tw-whole" title="Show the whole tower (O)">Whole tower</button>
         <select id="tw-head" aria-label="Attention heads" title="Which of the ${tr.H} attention heads the arcs show ([ and ] step through them)">
           <option value="-1">Average of ${tr.H} heads</option>
           ${Array.from({ length: tr.H }, (_, h) => `<option value="${h}">Head ${h + 1}</option>`).join('')}
         </select>
         <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 ? '' : 'disabled'} title="Put each sentence of this example in its own tower, side by side, and join the words they share (C). Close up, only the current floor and the ones next to it are drawn.">Compare</button>
-        <button id="tw-space" title="The older view: tokens placed by a 3D projection of their states">Space view</button>
-      </div>`;
+      </div>
+      ${this.textOpen ? `<div class="row tower">
+        <textarea id="tw-text" rows="2" spellcheck="false" placeholder="One sentence per line, up to ${this.lab.server?.maxSentences ?? 4}"></textarea>
+        <button id="tw-run" class="primary"${this.lab.busy ? ' disabled' : ''}>${this.lab.busy ? 'Running…' : 'Run the model'}</button>
+        <button id="tw-text-close" aria-label="Close" title="Close (Esc)">×</button>
+      </div>` : ''}`;
     this.el.hidden = false;
     const $ = (id) => this.el.querySelector(id);
     $('#tw-example').addEventListener('change', (e) => { if (e.target.value) this.lab.loadExample(e.target.value).catch((err) => toast(err.message)); });
@@ -417,8 +501,19 @@ export class TowerView {
     $('#tw-up').addEventListener('click', () => this.stepFloor(1));
     $('#tw-play').addEventListener('click', () => this.play());
     $('#tw-whole').addEventListener('click', () => this.overview());
-    $('#tw-space').addEventListener('click', () => this.lab.setKind('space'));
-    $('#tw-compare').addEventListener('click', () => this.setCompare(!this.compare));
+    $('#tw-story').addEventListener('click', () => (this.story ? this.stopStory() : this.startStory()));
+    if (this.textOpen) {
+      const text = $('#tw-text');
+      text.value = this._typed ?? '';
+      text.addEventListener('input', () => { this._typed = text.value; });
+      $('#tw-text-close').addEventListener('click', () => { this.textOpen = false; this.render(); });
+      $('#tw-run').addEventListener('click', () => {
+        const lines = text.value.split('\n').map((x) => x.trim()).filter(Boolean);
+        if (!lines.length) { toast('Type at least one sentence.'); return; }
+        this.lab.runCustom(lines.slice(0, this.lab.server?.maxSentences ?? 4));
+      });
+    }
+    $('#tw-compare').addEventListener('click', () => { this.stopStory(); this.setCompare(!this.compare); });
     $('#tw-head').value = String(this.scene.head);
     $('#tw-head').addEventListener('change', (e) => this.setHead(Number(e.target.value)));
 
@@ -441,15 +536,16 @@ export class TowerView {
     const c = tr.meta.change, whole = Math.round(sc.floor);
     const word = sc.selected >= 0 ? plainToken(tr.tokens[sc.selected].text) : '';
     const arcs = whole === 0 ? 'Floor 0 is the input: no attention yet'
-      : `Arc = where “${esc(word)}” looks · ${this._headName()}`;
+      : `Arc = where “${esc(word)}” looks, not why · ${this._headName()}`;
     const first = c.scaleExcludesFirst
       ? `<div class="row dim" title="The first token of a sentence is a known outlier in this model: its length explodes after a few layers and its direction then stops changing. It is drawn with its true values, but it is left out when the scale is chosen.">First word: not used to set the scale${c.firstStill ? ` · still on floors ${c.firstStill[0]}–${c.firstStill[1]}` : ''}</div>` : '';
     this.legend.innerHTML = `
       <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two, from 0° (unchanged) to ${c.scaleDeg}° (the largest in this example). In this example a typical step is ${c.medianDeg}°; the step from floor 0 to 1 is ${c.floor1Deg[0]}–${c.floor1Deg[1]}°."><span class="sw glow"></span><span>Glow, thick line = word changed · 0°–${c.scaleDeg}°</span></div>
       <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
-      <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure</span></div>
+      <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure · rough low down</span></div>
       ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
-      ${first}`;
+      ${first}
+      <div class="row dim" title="The model computes whole layers only. The glide of the camera and of the highlight between two floors is animation for the eye; no value is ever interpolated.">Gliding between floors is animation only</div>`;
     this.legend.hidden = false;
   }
 

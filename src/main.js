@@ -8,7 +8,7 @@ import { initPanel } from './ui/panel.js';
 import { initSearch } from './ui/search.js';
 import { initContext } from './ui/context.js';
 import { initChrome, toast } from './ui/chrome.js';
-import { bus } from './core/state.js';
+import { bus, state } from './core/state.js';
 
 const loading = document.getElementById('loading');
 const bar = document.getElementById('loadbar');
@@ -26,7 +26,7 @@ async function main() {
   initPanel(app);
   initSearch(app);
   initContext(app);
-  bus.on('added', (i) => toast(`“${app.u.labels[i]}” is now part of the universe.`));
+  bus.on('added', (i) => toast(`“${app.u.labels[i]}” is now part of the map.`));
 
   if (params.has('debug')) {
     const { default: Stats } = await import('https://cdn.jsdelivr.net/npm/stats.js@0.17.0/+esm');
@@ -37,18 +37,24 @@ async function main() {
   }
   window.neuroscape = app;        // handy in the console: neuroscape.select(neuroscape.u.find('dog'))
 
-  app.start({ intro: !params.has('nointro') });
+  // The app opens on the LLM Lab. A link that names something on the concept map opens the map.
+  const mode = params.get('mode');
+  const onMap = (mode && mode !== 'llm') || MAP_PARAMS.some((k) => params.has(k)) || (params.has('layer') && mode !== 'llm');
+  const intro = !params.has('nointro');
+  app.start({ intro: onMap && intro, deferIntro: !onMap && intro });
+  if (!onMap) app.setMode('llm');
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 900);
-  applyDeepLink(app, tour, params);
+  applyDeepLink(app, tour, params, onMap && intro ? 4300 : 0);
 }
 
+const MAP_PARAMS = ['select', 'fusion', 'lens', 'q', 'layout', 'honesty', 'cat', 'tour', 'fly'];
+
 // A URL can open the app in a particular state, e.g.
-//   ?select=dog   ?fusion=doctor,robot&alpha=0.5   ?mode=layers&layer=4   ?layout=pca&honesty=1
-//   ?lens=past,future   ?q=underwater research laboratory   ?tour=1
-function applyDeepLink(app, tour, params) {
+//   ?floor=9&trace=bank   ?mode=explore   ?select=dog   ?fusion=doctor,robot&alpha=0.5   ?mode=layers&layer=4
+//   ?layout=pca&honesty=1   ?lens=past,future   ?q=underwater research laboratory   ?tour=1
+function applyDeepLink(app, tour, params, delay) {
   const u = app.u;
-  const delay = params.has('nointro') ? 0 : 4300;
   setTimeout(async () => {
     try {
       if (params.get('layout')) app.setLayout(params.get('layout'));
@@ -69,7 +75,7 @@ function applyDeepLink(app, tour, params) {
         if (params.has('ride')) app.playFusion();
       }
       if (params.get('mode')) app.setMode(params.get('mode'));
-      if (params.get('mode') === 'llm') await openLab(app.lab, params);
+      if (state.mode === 'llm') await openLab(app.lab, params);
       if (params.get('layer') && params.get('mode') !== 'llm') { app.setMode('layers'); setTimeout(() => app.setLayer(Number(params.get('layer'))), 1700); }
       if (params.get('lens')) {
         const [a, b] = params.get('lens').split(',');
@@ -85,7 +91,7 @@ function applyDeepLink(app, tour, params) {
   }, delay);
 }
 
-// Tower (default):  ?mode=llm&trace=capital&floor=24&token=4&play=1      (layer= means the same as floor=)
+// Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=)
 // Space view:       ?mode=llm&view=space&trace=capital&layer=24&token=4&attn=1&head=3&paths=all&table=1&play=1
 //                   (view=raw or view=centred also open the space view, in that projection)
 async function openLab(lab, params) {
@@ -103,7 +109,9 @@ async function openLab(lab, params) {
   }
   if (params.get('token')) lab.select(Number(params.get('token')));
   if (floor !== null) lab.setLayer(Number(floor));
-  if (params.has('play')) lab.play();
+  if (params.has('compare')) lab.tower.setCompare(true);
+  if (params.has('story')) lab.tower.startStory();
+  else if (params.has('play')) lab.play();
 }
 
 main().catch((err) => {

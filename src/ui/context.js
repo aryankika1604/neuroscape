@@ -160,8 +160,7 @@ export function initContext(app) {
   // ------------------------------------------------------------------ wiring
   function render() {
     const m = state.mode;
-    if (m === 'llm') return;                 // the LLM Lab draws its own controls (src/lab/lab.js)
-    el.classList.remove('wide');
+    if (m === 'llm') return;                 // the LLM Lab draws its own controls (src/lab/)
     el.hidden = m === 'explore';
     if (m === 'fusion') renderFusion();
     else if (m === 'layers') renderLayers();
@@ -171,6 +170,6 @@ export function initContext(app) {
   bus.on('fusion', ({ alphaOnly }) => { if (state.mode !== 'fusion') return; if (alphaOnly && el.querySelector('#falpha')) updateFusion(); else renderFusion(); });
   bus.on('layer', () => { if (state.mode === 'layers') updateLayers(); });
 
-  // Keys typed in the bar must not trigger global shortcuts or fly controls.
-  el.addEventListener('keydown', (e) => e.stopPropagation());
+  // Keys typed into a field of the bar must not trigger global shortcuts or fly controls.
+  el.addEventListener('keydown', (e) => { if (e.target.matches('input, textarea, select')) e.stopPropagation(); });
 }

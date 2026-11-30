@@ -61,3 +61,16 @@ Every number below comes from running the real model; none is made up.
 - If the word you selected is shared, only its bridges are drawn, so one comparison is easy to read. Otherwise all shared words are joined.
 - When you go close to a floor with several towers, only that floor and the ones next to it are drawn, so the rows read like lines of text. The other floors are hidden, not dimmed, because brightness already has a meaning.
 - The tower now uses a longer camera lens, so the columns look straight and parallel, like a building drawing.
+
+## Phase 5 – Guiding the viewer and a cleaner screen
+
+- The site now **opens on the LLM Lab**. The star map of concepts is the second tab, called "Concept map".
+- The top of the screen has only: the two tabs, a "More" menu, "Present" and "?". Fusion, Lens, the Tour and the earlier "Space view" are inside "More". Old links still work.
+- **Story**: press the Story button (or S). The example plays as three or four short captions. For each one the camera goes to the right floor and the right word by itself. Press Esc, or move yourself, and you are back in control.
+- Every caption is one of the checked sentences from Phase 1, so the story can only say things the model really did.
+- **Present**: press P (or the Present button). All buttons and panels disappear and the page goes full screen. Only the tower, its words and the captions stay. Press P or Esc to get the controls back. Good for the demo.
+- There are no side panels and no paragraphs on the main screen any more. Each control has a short name. Hover over anything to get a longer explanation, or open the "?" page, which is now the one place where everything is explained.
+- Three honest warnings stay on screen, one short line each: guesses are rough low down; arcs show where a word looks, not why; gliding between floors is only animation.
+- "Your text" (in More) lets you type your own sentence and see its tower. This needs the small local server, and the menu says so when the server is not running.
+- The first time you open the Concept map it plays its opening animation, as before.
+- We also removed leftover code and styles that nothing used.

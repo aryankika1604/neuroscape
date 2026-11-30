@@ -31,7 +31,7 @@ import { SENTENCE_COLORS } from './tokenScene.js';
 
 export const DY = 7;                  // world units between two floors
 export const DEPTH = 9;               // front-to-back size of a floor
-export const RADIUS = 1.0;            // every token sphere has the same size
+const RADIUS = 1.0;            // every token sphere has the same size
 export const TEXT = 2.3;              // height of the sentence text, world units
 const CHAR = 1.5;                     // width given to one character of a token
 const MIN_CHARS = 2;                  // a one-letter token still gets room for its sphere
@@ -44,7 +44,7 @@ const ARC_GAIN = 0.5;                 // arc radius per unit of attention weight
 export const ARC_MIN = 0.02;          // attention shares below this are not drawn
 
 const BRIDGE_SEG = 8;
-export const BRIDGE_GAIN = 0.5;       // bridge radius when the two states are identical (cosine 1)
+const BRIDGE_GAIN = 0.5;       // bridge radius when the two states are identical (cosine 1)
 
 const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1.0, 0.72, 0.25), PALE = new THREE.Color(0.86, 0.92, 1.0);
 

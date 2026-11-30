@@ -72,11 +72,12 @@ export class Tour {
       for (let tries = 0; tries < 80 && !app.lab.trace; tries++) await this.wait(0.1, token);
       if (app.lab.exampleId !== 'bank') await app.lab.loadExample('bank');
       if (token !== this.token) return;
-      this.say('Inside a language model. The word “bank” ends three sentences: one point at the input, then context pulls the river bank away from the two money banks, layer by layer.');
+      app.lab.setKind('tower');
+      this.say('Inside a language model. Each floor is one layer: the ride goes from the typed words at the bottom to the answer at the top.');
       await this.wait(2.5, token);
-      app.lab.setLayer(0);
-      app.lab.play(3.2);
-      await this.wait(11, token);
+      app.lab.tower.setFloor(0);
+      app.lab.play(2.6);
+      await this.wait(12, token);
 
       app.setMode('explore');
       app.setHonesty(true);
@@ -101,7 +102,7 @@ export class Tour {
     this.caption.hidden = true;
     this.app.stopFusionRide();
     this.app.layerPlaying = false;
-    if (this.app.lab) this.app.lab.playing = false;
+    if (this.app.lab) { this.app.lab.playing = false; this.app.lab.tower.playing = false; }
     this.app.rig.autoRotate = false;
     if (state.honesty) this.app.setHonesty(false);
     bus.emit('tour', false);

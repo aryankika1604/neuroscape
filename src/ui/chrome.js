@@ -1,5 +1,6 @@
-// Small pieces of page chrome: toast, legend, model status chip, mode buttons,
-// help sheet, drag-and-drop upload and keyboard shortcuts.
+// Small pieces of page chrome: toast, the two tabs, the More menu, the concept map's
+// legend and tool buttons, model status chip, help sheet, presentation mode,
+// drag-and-drop upload and keyboard shortcuts.
 // Written with AI assistance (Claude Code).
 
 import { bus, state, escapeHtml as esc } from '../core/state.js';
@@ -17,31 +18,57 @@ export function initChrome(app, tour) {
   const u = app.u;
   const $ = (id) => document.getElementById(id);
 
-  // ---- legend
+  // ---- concept map legend
   const legend = $('legend');
   legend.innerHTML = '<div class="head">Regions</div>' + u.categories.map((c) =>
     `<button data-c="${c.id}"><span class="dot" style="color:${c.color}"></span>${esc(c.name)}</button>`).join('');
   legend.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => app.setCategory(Number(b.dataset.c))));
   bus.on('category', (c) => legend.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.c) === c)));
 
-  // ---- modes, layout, toggles
-  const modes = $('modes');
-  modes.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => app.setMode(b.dataset.mode)));
+  // ---- tabs, concept map tools and the More menu
+  const tabs = $('tabs'), modes = $('modes'), more = $('more'), moreBtn = $('btn-more');
+  const openMore = (on) => { more.hidden = !on; moreBtn.setAttribute('aria-expanded', String(on)); };
+  moreBtn.addEventListener('click', (e) => { e.stopPropagation(); openMore(more.hidden); });
+  window.addEventListener('pointerdown', (e) => { if (!more.hidden && !e.target.closest('#more-wrap')) openMore(false); });
+  more.addEventListener('click', () => openMore(false));
+
+  document.querySelectorAll('#tabs [data-mode], #modes [data-mode], #more [data-mode]').forEach((b) =>
+    b.addEventListener('click', () => { if (b.dataset.mode === 'llm') app.lab.setKind('tower'); app.setMode(b.dataset.mode); }));
   modes.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', () => app.setLayout(b.dataset.layout)));
-  bus.on('mode', (m) => {
-    modes.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
-    const positionsOverridden = m === 'layers' || m === 'llm' || (m === 'lens' && app.lens);
+  more.querySelector('[data-kind=space]').addEventListener('click', () => { app.lab.setKind('space'); app.setMode('llm'); });
+  $('more-text').addEventListener('click', () => { app.lab.setKind('tower'); app.setMode('llm'); app.lab.tower.openText(); });
+
+  const syncMode = () => {
+    const m = state.mode, lab = m === 'llm';
+    document.body.classList.toggle('lab', lab);
+    tabs.querySelector('[data-mode=llm]').classList.toggle('active', lab);
+    tabs.querySelector('[data-mode=explore]').classList.toggle('active', !lab);
+    document.querySelectorAll('#modes [data-mode], #more [data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
+    const space = lab && app.lab.kind === 'space';
+    more.querySelector('[data-kind=space]').classList.toggle('active', space);
+    moreBtn.classList.toggle('active', space || m === 'fusion' || m === 'lens');
+    const positionsOverridden = m === 'layers' || lab || (m === 'lens' && app.lens);
     modes.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('active', !positionsOverridden && b.dataset.layout === state.layout));
     $('hint').textContent = {
       explore: 'Drag to orbit · scroll to zoom · click a star · double-click to travel',
       fusion: 'Click two stars to choose what to blend, then drag the slider or press Ride',
       layers: 'Drag the slider: the same words after each layer of the model',
-      lens: 'Type two ideas to define an axis and the universe re-sorts along it',
-      llm: 'Scroll or ↑ ↓ to change floor · click a token · drag to orbit · pinch or Ctrl + scroll to zoom',
-    }[m];
-  });
+      lens: 'Type two ideas to define an axis and the map re-sorts along it',
+    }[m] ?? '';
+  };
+  bus.on('mode', syncMode);
+  bus.on('labkind', syncMode);
   bus.on('layout', (l) => modes.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('active', b.dataset.layout === l)));
-  bus.on('lens', () => bus.emit('mode', state.mode));
+  bus.on('lens', syncMode);
+  // "Your text" needs the local server; say so instead of offering something that cannot work
+  bus.on('labserver', (server) => {
+    const b = $('more-text');
+    b.disabled = !server;
+    b.title = server ? 'Run the model on a sentence you type'
+      : 'Needs the local server. In a terminal: cd pipeline && uv run python llm_server.py';
+  });
+  $('more-text').disabled = true;
+  syncMode();
 
   $('btn-honesty').addEventListener('click', () => app.setHonesty(!state.honesty));
   bus.on('honesty', (on) => {
@@ -106,7 +133,7 @@ export function initChrome(app, tour) {
   if (app.userItems !== undefined) {
     const clear = document.createElement('p');
     clear.className = 'small';
-    clear.innerHTML = 'Concepts and images you add are remembered in this browser only. <button id="btn-clear-user">Forget my additions</button>';
+    clear.innerHTML = 'Concepts and images you add to the map are remembered in this browser only. <button id="btn-clear-user">Forget my additions</button>';
     sheet.appendChild(clear);
     clear.querySelector('button').addEventListener('click', () => app.clearUserItems());
   }
@@ -117,22 +144,41 @@ export function initChrome(app, tour) {
   $('btn-tour').addEventListener('click', () => (tour.running ? tour.stop() : tour.start()));
   bus.on('tour', (running) => { $('btn-tour').classList.toggle('active', running); $('btn-tour').textContent = running ? 'Stop tour' : 'Tour'; });
 
+  // ---- presentation mode: one key or one button hides every control and goes full screen
+  const presenting = () => document.body.classList.contains('present');
+  function setPresent(on) {
+    if (on === presenting()) return;
+    document.body.classList.toggle('present', on);
+    openMore(false);
+    if (on) document.documentElement.requestFullscreen?.().catch(() => { /* not allowed here: the controls are still hidden */ });
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => { /* already left */ });
+    if (on) toast('Press P or Esc to bring the controls back', 2600);
+    bus.emit('present', on);
+  }
+  $('btn-present').addEventListener('click', () => setPresent(true));
+  // leaving full screen by any other route (the browser handles Esc itself) also brings the controls back
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setPresent(false); });
+
   // ---- keyboard
   window.addEventListener('keydown', (e) => {
     if (e.target.matches?.('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const lab = state.mode === 'llm';
     switch (e.key) {
-      case 'f': case 'F': app.toggleFly(); break;
+      case 'f': case 'F': if (!lab) app.toggleFly(); break;
       case 'r': case 'R': resetView(); break;
-      case 'h': case 'H': app.setHonesty(!state.honesty); break;
+      case 'h': case 'H': if (!lab) app.setHonesty(!state.honesty); break;
       case 'b': case 'B': app.toggleBloom(); toast(app.bloomOn ? 'Bloom on' : 'Bloom off', 1200); break;
-      case '/': $('q').focus(); e.preventDefault(); break;
+      case 'p': case 'P': setPresent(!presenting()); break;
+      case '/': if (!lab) { $('q').focus(); e.preventDefault(); } break;
       case '?': help.hidden = !help.hidden; break;
       case 'Escape':
         if (!help.hidden) help.hidden = true;
+        else if (!more.hidden) openMore(false);
         else if (tour.running) tour.stop();
+        else if (lab && app.lab.escape()) { /* the lab had something to close or stop */ }
+        else if (presenting()) setPresent(false);
         else if (app.rig.mode === 'fly') app.toggleFly();
-        else if (state.mode === 'llm') app.lab.select(-1);
-        else app.clearSelection();
+        else if (!lab) app.clearSelection();
         break;
       default: return;
     }

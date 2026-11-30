@@ -1,4 +1,4 @@
-// Browser test for NeuroScape, driven with real mouse and keyboard events in headless Chrome.
+// Browser test for the concept map (the CLIP universe), driven with real mouse and keyboard events in headless Chrome.
 //   1. cd pipeline && uv run python llm_server.py          (serves the site on port 8000)
 //   2. cd tools/tests && npm install && node e2e.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
@@ -25,15 +25,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ev = (fn, ...a) => page.evaluate(fn, ...a);
 const results = {};
 const check = (name, ok, detail = '') => { results[name] = ok ? 'PASS' : `FAIL ${detail}`; };
+// Fusion, Lens and the Tour live in the "More" menu
+const more = async (selector) => { await page.click('#btn-more'); await sleep(150); await page.click(selector); };
 
 // ---- 1. intro plays and ends in the UMAP layout
-await page.goto(`${BASE}/index.html`, { waitUntil: 'load' });
+await page.goto(`${BASE}/index.html?mode=explore`, { waitUntil: 'load' });       // the app opens on the LLM Lab; this link opens the map
 await sleep(1200);
 await page.screenshot({ path: `${shots}e2e-intro.png` });
 const midMix = await ev(() => neuroscape.u.mix);
 await sleep(4200);
 const endMix = await ev(() => neuroscape.u.mix);
 check('intro morph', midMix > 0 && midMix < 1 && endMix === 1, `${midMix} -> ${endMix}`);
+const tab = await ev(() => ({ mode: document.querySelector('#tabs .active').textContent, lab: document.body.classList.contains('lab'), search: getComputedStyle(document.getElementById('search')).display, tools: getComputedStyle(document.getElementById('modes')).display,
+  toolbar: [...document.querySelectorAll('#modes [data-mode]')].map((b) => b.textContent).join(), more: [...document.querySelectorAll('#more button')].map((b) => b.textContent).join() }));
+check('a link to the map opens the "Concept map" tab; Fusion and Lens are under More', tab.mode === 'Concept map' && !tab.lab && tab.search !== 'none' && tab.tools !== 'none' && tab.toolbar === 'Explore,Layers' && tab.more === 'Space view,Your text,Fusion,Lens,Tour', JSON.stringify(tab));
 
 // ---- 2. real click selects the star under the cursor; dblclick travels
 const target = await ev(() => {
@@ -92,7 +97,7 @@ check('layer scrub', await ev(() => Math.abs(neuroscape.layer - 2.5) < 1e-6 && M
 await page.click('#lplay'); await sleep(1500);
 check('layer play', await ev(() => neuroscape.layerPlaying && neuroscape.layer > 1));
 await page.screenshot({ path: `${shots}e2e-layers.png` });
-await page.click('[data-mode=lens]'); await sleep(300);
+await more('[data-mode=lens]'); await sleep(300);
 await page.click('#lapply'); await page.waitForFunction(() => !!neuroscape.lens, { timeout: 120000 }); await sleep(3200);
 check('lens applied', await ev(() => !!neuroscape.lens && neuroscape.u.target === neuroscape.u.layouts.lens));
 await page.screenshot({ path: `${shots}e2e-lens.png` });
@@ -104,7 +109,7 @@ await page.screenshot({ path: `${shots}e2e-honesty.png` });
 await page.click('#btn-honesty');
 
 // ---- 6. fusion: click two stars, slider, ride
-await page.click('[data-mode=fusion]'); await sleep(2500);
+await more('[data-mode=fusion]'); await sleep(2500);
 const fz = await ev(() => ({ a: neuroscape.u.labels[neuroscape.fusion.A], b: neuroscape.u.labels[neuroscape.fusion.B], n: neuroscape.fusion.results.length }));
 check('fusion default', fz.a === 'doctor' && fz.b === 'robot' && fz.n > 0, JSON.stringify(fz));
 const ends = await ev(() => {
@@ -184,7 +189,7 @@ console.log('upload:', JSON.stringify(up));
 await page.screenshot({ path: `${shots}e2e-upload.png` });
 
 // ---- 7d. fusion text box with a phrase that is not in the universe
-await page.click('[data-mode=fusion]'); await sleep(600);
+await more('[data-mode=fusion]'); await sleep(600);
 await ev(() => { const a = document.getElementById('fa'); a.value = 'a haunted lighthouse'; a.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.waitForFunction(() => neuroscape.u.labels[neuroscape.fusion.A] === 'a haunted lighthouse', { timeout: 60000 });
 const fres = await ev(() => neuroscape.fusion.results.map((r) => neuroscape.u.labels[r.i]));
@@ -205,7 +210,7 @@ await page.click('[data-mode=explore]');
 }
 
 // ---- 8. tour runs through without errors (shortened by speeding timers is not possible; sample 20 s)
-await page.click('#btn-tour');
+await more('#btn-tour');
 await sleep(20000);
 check('tour running', await ev(() => !document.getElementById('caption').hidden));
 await page.screenshot({ path: `${shots}e2e-tour.png` });

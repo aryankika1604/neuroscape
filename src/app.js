@@ -68,7 +68,7 @@ export class App {
     this.clock = new THREE.Clock();
     this.time = 0;
     this.bloomOn = true;
-    this.introDone = false;
+    this.introPending = false;
     this.lab = null;                              // LLM Lab (src/lab/lab.js), attached by main.js
 
     this._bindPointer();
@@ -77,19 +77,27 @@ export class App {
 
   // ------------------------------------------------------------------ boot
 
-  start({ intro = true } = {}) {
-    const u = this.u;
-    if (intro) {
-      // Big bang: everything starts in a tiny ball and expands into the layout.
-      for (let i = 0; i < u.count; i++) {
-        const r = 2 * Math.cbrt(Math.random()), th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-        u.cur.set([r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th)], i * 3);
-      }
-      u.morphTo(u.layouts.umap, 4.2, easeOut);
-      this.rig.autoRotate = true;
-    }
+  /**
+   * intro       play the concept map's opening now
+   * deferIntro  the app opens on the LLM Lab; play the opening the first time the map is shown
+   */
+  start({ intro = true, deferIntro = false } = {}) {
+    if (intro) this._bigBang();
+    this.introPending = deferIntro;
     this._restoreUserItems();
     requestAnimationFrame(this._loop);
+  }
+
+  /** Big bang: everything starts in a tiny ball and expands into the layout. */
+  _bigBang() {
+    const u = this.u;
+    this.introPending = false;
+    for (let i = 0; i < u.count; i++) {
+      const r = 2 * Math.cbrt(Math.random()), th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
+      u.cur.set([r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th)], i * 3);
+    }
+    u.morphTo(u.layouts.umap, 4.2, easeOut);
+    this.rig.autoRotate = true;
   }
 
   _loop() {
@@ -280,7 +288,13 @@ export class App {
     }
     if (prev === 'layers') { this.layerPlaying = false; this.targets.imageFade = 1; }
     if (prev === 'lens') { this.axis.mesh.visible = false; this.labels.set('tags', []); }
-    if (prev === 'llm') { this.lab.exit(); this._showUniverse(true); this.rig.reset(); }
+    if (prev === 'llm') {
+      this.lab.exit();
+      this._showUniverse(true);
+      this.rig.reset();
+      if (this.introPending && mode === 'explore') this._bigBang();    // first look at the map
+      this.introPending = false;
+    }
     if ((prev === 'layers' || prev === 'lens') && mode !== 'layers' && !(mode === 'lens' && this.lens)) {
       u.morphTo(u.layouts[state.layout], 1.6);
     }

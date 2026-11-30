@@ -32,11 +32,22 @@ const screenOf = (i, l) => ev((i, l) => {
   return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
 }, i, l);
 
-await page.goto(`${BASE}/index.html?nointro=1`, { waitUntil: 'load' });
-await sleep(2000);
-await page.click('[data-mode=llm]');
-await page.waitForFunction(() => neuroscape.lab.trace, { timeout: 20000 });
-await sleep(2600);
+await page.goto(`${BASE}/index.html`, { waitUntil: 'load' });       // no parameters at all
+await page.waitForFunction(() => window.neuroscape?.lab?.trace, { timeout: 20000 });
+await sleep(2800);
+
+// ------------------------------------------------------------ the page opens on the Lab, with little text
+const open = await ev(() => {
+  const shown = (id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).display !== 'none'; };
+  return { tab: document.querySelector('#tabs .active').textContent, tabs: [...document.querySelectorAll('#tabs button')].map((b) => b.textContent).join(), lab: neuroscape.lab.active,
+    search: shown('search'), tools: shown('modes'), chip: shown('model-chip'), upload: shown('btn-upload'), side: shown('labside'), lens: shown('lenstable'), panel: shown('panel'), hint: shown('hint'),
+    paragraphs: document.querySelectorAll('#context p, #twlegend p, #ruler p, #panel p, #topbar p').length, universe: neuroscape.cloud.mesh.visible, introPending: neuroscape.introPending,
+    legendRows: [...document.querySelectorAll('#twlegend .row')].map((r) => r.textContent.trim()), tips: [...document.querySelectorAll('#twlegend .row')].every((r) => r.title.length > 40) };
+});
+check('the page opens on the LLM Lab; "Concept map" is the second tab', open.tab === 'LLM Lab' && open.tabs === 'LLM Lab,Concept map' && open.lab && !open.universe, open);
+check('no side panels and no paragraphs in the main view; map tools are hidden', !open.side && !open.lens && !open.panel && !open.search && !open.tools && !open.chip && !open.upload && !open.hint && open.paragraphs === 0, open);
+check('one short line per legend row, explanations in tooltips', open.legendRows.length >= 4 && open.legendRows.every((r) => r.length <= 62) && open.tips, open.legendRows);
+check('the three cautions stay on screen, one short line each', open.legendRows.some((r) => r.includes('rough low down')) && open.legendRows.some((r) => r.includes('Gliding between floors is animation only')) && open.legendRows.some((r) => r.includes('no attention yet') || r.includes('not why')), open.legendRows);
 
 // ------------------------------------------------------------ structure
 const st = await ev(() => {
@@ -59,7 +70,7 @@ const st = await ev(() => {
     floors: sc.floors.count, spheres: sc.spheres.count, columns: sc.columns.count, T, L: tr.L, picks: sc.space.count,
     dyBad, zBad, xBad, increasing: Array.from({ length: T - 1 }, (_, p) => sc.tokX[p + 1] > sc.tokX[p]).every(Boolean),
     tokens: s.tokens, pieceGap: gap(1), wordGap: gap(2), selected: tr.tokens[sc.selected].text, pose: t.pose,
-    onScreen: corners.every(([x, y]) => x > 50 && x < innerWidth - 10 && y > 55 && y < innerHeight - 150), corners,
+    onScreen: corners.every(([x, y]) => x > 50 && x < innerWidth - 10 && y > 55 && y < innerHeight - document.getElementById('dock').offsetHeight), corners,
   };
 });
 check('the lab opens on the tower, not the space view', st.kind === 'tower' && st.visible && st.spaceHidden && st.pose === 'overview', st);
@@ -281,7 +292,7 @@ const cmp = await ev(() => {
   sc.bridgeList.forEach((e, n) => { const r = v.set(P[n * vpt * 3], P[n * vpt * 3 + 1], P[n * vpt * 3 + 2]).distanceTo(sc.position(e.a, e.layer)); radErr = Math.max(radErr, Math.abs(r - 0.5 * e.cos)); });
   const rc = river.map((e) => e.cos), lowest = rc.indexOf(Math.min(...rc));
   return { compare: t.compare, towers: sc.towers, distinctZ: new Set(zs).size, mixed, gapOk, spheres: sc.spheres.count, N: tr.N, floors: sc.floors.count,
-    onScreen: corners.every(([x, y]) => x > 40 && x < innerWidth - 40 && y > 55 && y < innerHeight - 150),
+    onScreen: corners.every(([x, y]) => x > 40 && x < innerWidth - 40 && y > 55 && y < innerHeight - document.getElementById('dock').offsetHeight),
     pairs: sc.bridgeList.length / (L + 1), ids: [...new Set(sc.bridgeList.flatMap((e) => [tr.tokens[e.a].text, tr.tokens[e.b].text]))], cosErr, radErr,
     river: [rc[0], rc[lowest], rc[L]].map((x) => +x.toFixed(2)), lowest, money: +Math.min(...money.map((e) => e.cos)).toFixed(2),
     legend: document.getElementById('twlegend').textContent.includes('Bridge = same word in two sentences'),
@@ -320,7 +331,9 @@ check('C turns compare off again', await ev(() => !neuroscape.lab.tower.compare 
 await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
 
 // ------------------------------------------------------------ the old view stays reachable
-await page.click('#tw-space'); await sleep(2200);
+await page.click('#btn-more'); await sleep(150);
+check('"Space view", Fusion and Lens are in the More menu', await ev(() => !document.getElementById('more').hidden && [...document.querySelectorAll('#more button')].map((b) => b.textContent).join() === 'Space view,Your text,Fusion,Lens,Tour'));
+await page.click('#more [data-kind=space]'); await sleep(2200);
 const space = await ev(() => ({ kind: neuroscape.lab.kind, tower: neuroscape.lab.tower.scene.group.visible, tokens: neuroscape.lab.scene.group.visible, side: !document.getElementById('labside').hidden, ruler: document.getElementById('ruler').hidden,
   words: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none').length }));
 check('"Space view" shows the earlier projection view', space.kind === 'space' && !space.tower && space.tokens && space.side && space.ruler && space.words === 0, space);
@@ -330,8 +343,66 @@ check('"Tower view" comes back', await ev(() => neuroscape.lab.kind === 'tower' 
 const fps = await ev(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 > 2000) res(n / 2); else requestAnimationFrame(f); }; requestAnimationFrame(f); }));
 check('60 fps on the whole tower at dpr 2', fps > 55, fps);
 
+// ------------------------------------------------------------ story mode
+await page.click('#tw-story'); await sleep(2600);
+const story = async () => ev(() => { const t = neuroscape.lab.tower, tr = t.trace, st = t.story ? tr.story[t.story.i] : null, cap = document.getElementById('caption');
+  return { on: !!t.story, i: t.story?.i, caption: cap.hidden ? null : cap.querySelector('span').textContent, count: cap.hidden ? null : cap.querySelector('small').textContent, want: st?.text, floor: t.floor, layer: st?.layer,
+    sel: t.scene.selected, token: st ? tr.at(st.sentence, st.pos) : -1, compare: t.compare, button: document.getElementById('tw-story').textContent, travelling: !!neuroscape.rig.travel, pose: t.pose }; });
+const s1 = await story();
+check('Story: the first caption shows and the camera goes to its floor and token', s1.on && s1.i === 0 && s1.caption === s1.want && s1.count.startsWith('1 of 4') && s1.floor === s1.layer && s1.sel === s1.token && s1.compare && s1.button === 'Stop story' && s1.caption.split(/\s+/).length <= 12, s1);
+await ev(() => { neuroscape.lab.tower.story.wait = 0.05; }); await sleep(2600);
+const s2 = await story();
+check('Story: the next step moves to floor 9', s2.on && s2.i === 1 && s2.caption === s2.want && s2.floor === 9 && s2.layer === 9 && s2.sel === s2.token && s2.pose === 'floor', s2);
+await page.screenshot({ path: `${shots}e2e-tower-story.png` });
+await page.keyboard.press('Escape'); await sleep(300);
+const s3 = await story();
+check('Esc hands control back: the story stops where it is', !s3.on && s3.caption === null && s3.floor === 9 && s3.button === 'Story', s3);
+await page.click('#tw-story'); await sleep(1200);
+await page.mouse.move(760, 330); await page.mouse.wheel({ deltaY: -120 }); await sleep(600);
+check('moving a floor yourself also ends the story', await ev(() => !neuroscape.lab.tower.story && document.getElementById('caption').hidden));
+await ev(() => neuroscape.lab.tower.setCompare(false)); await sleep(1300);
+
+// ------------------------------------------------------------ one key hides every control
+await page.focus('#scene'); await page.keyboard.press('p'); await sleep(900);
+const present = await ev(() => { const gone = (id) => getComputedStyle(document.getElementById(id)).display === 'none';
+  return { cls: document.body.classList.contains('present'), gone: ['topbar', 'dock', 'ruler', 'twlegend'].map(gone), labels: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none').length, tower: neuroscape.lab.tower.scene.group.visible }; });
+check('P hides all controls (and asks for full screen); the scene and its words stay', present.cls && present.gone.every(Boolean) && present.labels > 0 && present.tower, present);
+await page.screenshot({ path: `${shots}e2e-tower-present.png` });
+await page.keyboard.press('ArrowUp'); await sleep(700);
+check('the tower still answers to the keyboard while presenting', await ev(() => neuroscape.lab.tower.pose === 'floor'));
+await page.keyboard.press('Escape'); await sleep(500);
+check('Esc brings the controls back', await ev(() => !document.body.classList.contains('present') && getComputedStyle(document.getElementById('topbar')).display !== 'none'));
+await page.click('#btn-present'); await sleep(400);
+check('the Present button does the same', await ev(() => document.body.classList.contains('present')));
+await page.keyboard.press('p'); await sleep(400);
+
+// ------------------------------------------------------------ the two tabs
+await page.click('#tabs [data-mode=explore]'); await sleep(1300);
+const map = await ev(() => ({ mix: neuroscape.u.mix, lab: neuroscape.lab.active, tab: document.querySelector('#tabs .active').textContent, search: getComputedStyle(document.getElementById('search')).display !== 'none',
+  tools: getComputedStyle(document.getElementById('modes')).display !== 'none', ruler: document.getElementById('ruler').hidden, legend: document.getElementById('twlegend').hidden, cloud: neuroscape.cloud.mesh.visible, pending: neuroscape.introPending }));
+check('"Concept map" tab: the map appears with its opening animation, the tower and its controls go', map.mix > 0 && map.mix < 1 && !map.lab && map.tab === 'Concept map' && map.search && map.tools && map.ruler && map.legend && map.cloud && !map.pending, map);
+await sleep(4200);
+await page.click('#tabs [data-mode=llm]'); await sleep(2600);
+check('"LLM Lab" tab returns to the tower with the same trace', await ev(() => neuroscape.lab.active && neuroscape.lab.kind === 'tower' && neuroscape.lab.tower.scene.group.visible && neuroscape.lab.exampleId === 'bank' && document.body.classList.contains('lab') && Math.abs(neuroscape.camera.fov - 28) < 0.5));
+
+// ------------------------------------------------------------ your own sentence, through the local server
+await page.click('#btn-more'); await sleep(150);
+const canType = await ev(() => !document.getElementById('more-text').disabled);
+await page.click('#more-text'); await sleep(400);
+await page.keyboard.type('The pitcher threw the ball\nShe wore a gown to the ball');
+await page.click('#tw-run');
+await page.waitForFunction(() => neuroscape.lab.trace.meta.title === 'Your text', { timeout: 60000 });
+await sleep(1500);
+const own = await ev(() => { const t = neuroscape.lab.tower, tr = t.trace;
+  return { kind: neuroscape.lab.kind, sentences: tr.meta.sentences.length, spheres: t.scene.spheres.count, T: tr.sentence(0).tokens.length, story: document.getElementById('tw-story').disabled, compare: document.getElementById('tw-compare').disabled,
+    option: document.getElementById('tw-example').selectedOptions[0].textContent, scale: tr.turnScale, guesses: t.guesses.length }; });
+check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 60 && own.guesses === 29, own);
+check('a typed sentence has no story (nothing was checked for it) but can be compared', own.story && !own.compare, own);
+await page.keyboard.press('Escape'); await sleep(200);
+check('Esc closes the text row', await ev(() => !document.getElementById('tw-text')));
+
 // ------------------------------------------------------------ deep links
-await page.goto(`${BASE}/index.html?nointro=1&mode=llm&trace=capital&floor=24&token=3`, { waitUntil: 'load' });
+await page.goto(`${BASE}/index.html?trace=capital&floor=24&token=3`, { waitUntil: 'load' });
 await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'capital', { timeout: 20000 });
 await sleep(1800);
 const link = await ev(() => ({ kind: neuroscape.lab.kind, floor: neuroscape.lab.tower.floor, sel: neuroscape.lab.tower.scene.selected, pose: neuroscape.lab.tower.pose }));

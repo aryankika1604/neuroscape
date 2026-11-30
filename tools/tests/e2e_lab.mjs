@@ -33,7 +33,8 @@ await page.click('[data-mode=llm]');
 await page.waitForFunction(() => neuroscape.lab.trace, { timeout: 20000 });
 await sleep(1200);
 // This file tests the Space view (the earlier projection view); the tower has its own file, e2e_tower.mjs.
-await page.click('#tw-space');
+await page.click('#btn-more'); await sleep(150);
+await page.click('#more [data-kind=space]');
 await sleep(2200);
 const entered = await ev(() => ({
   active: neuroscape.lab.active, n: neuroscape.lab.trace.N, L: neuroscape.lab.trace.L, H: neuroscape.lab.trace.H,
@@ -204,11 +205,11 @@ await sleep(500);
 const cut = await ev(() => ({ s: neuroscape.lab.trace.meta.sentences[0], shown: document.querySelector('#labside .sentences').textContent }));
 check('long sentences are cut to the limit and labelled', cut.s.truncated === true && cut.s.tokens.length === 24 && cut.shown.includes('cut to the first 24 tokens') && !cut.s.text.includes('twenty-five'), { n: cut.s.tokens.length, t: cut.s.truncated, shown: cut.shown.slice(-60) });
 
-// ---- the top-bar search acts on the universe, so it leaves the lab first
-await page.click('#q'); await page.keyboard.type('volcano'); await sleep(300); await page.keyboard.press('Enter'); await sleep(3000);
+// ---- anything that acts on the concept map leaves the lab first (the search box itself is hidden in the lab)
+await ev(() => neuroscape.select(neuroscape.u.find('volcano'))); await sleep(3000);
 const out = await ev(() => ({ active: neuroscape.lab.active, mode: document.querySelector('#modes [data-mode].active').dataset.mode, title: document.querySelector('#panel h2')?.textContent,
   cloud: neuroscape.cloud.mesh.visible, tokens: neuroscape.lab.scene.group.visible, tags: neuroscape.labels.groups.tags.length }));
-check('searching from inside the lab returns to the universe', !out.active && out.mode === 'explore' && out.title === 'volcano' && out.cloud && !out.tokens && out.tags === 0, out);
+check('acting on the concept map from inside the lab returns to the map', !out.active && out.mode === 'explore' && out.title === 'volcano' && out.cloud && !out.tokens && out.tags === 0, out);
 await page.click('[data-mode=llm]'); await sleep(2400);
 
 // ---- leaving restores the universe
@@ -219,7 +220,7 @@ check('leaving the lab restores the universe', !back.lab && back.cloud && back.l
 await ev(() => neuroscape.select(neuroscape.u.find('dog'))); await sleep(400);
 check('explore still works afterwards', await ev(() => document.querySelector('#panel h2').textContent === 'dog' && neuroscape.links.targets.length > 0));
 await page.click('[data-mode=llm]'); await sleep(2400);
-check('re-entering keeps the last trace', await ev(() => neuroscape.lab.active && neuroscape.lab.trace.meta.title === 'Your text' && document.getElementById('panel').hidden === (neuroscape.lab.scene.selected < 0)));
+check('re-entering keeps the last trace, and the tab opens the tower', await ev(() => neuroscape.lab.active && neuroscape.lab.trace.meta.title === 'Your text' && neuroscape.lab.kind === 'tower' && document.getElementById('labside').hidden));
 
 const fps = await ev(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 > 2000) res(n / 2); else requestAnimationFrame(f); }; requestAnimationFrame(f); }));
 console.log(JSON.stringify(results, null, 1));

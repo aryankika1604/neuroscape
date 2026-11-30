@@ -13,7 +13,7 @@ export const bus = {
 };
 
 export const state = {
-  mode: 'explore',     // explore | fusion | layers | lens
+  mode: 'explore',     // llm (the LLM Lab) | explore | fusion | layers | lens (the concept map)
   layout: 'umap',      // umap | pca
   selected: -1,
   hovered: -1,
