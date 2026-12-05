@@ -1,0 +1,8 @@
+{
+  "name": "neuroscape-tests",
+  "private": true,
+  "type": "module",
+  "description": "Headless-Chrome tests for NeuroScape (uses an installed Chrome; nothing is downloaded).",
+  "scripts": { "test": "node e2e.mjs && node e2e_lab.mjs && node e2e_tower.mjs" },
+  "dependencies": { "puppeteer-core": "^25.0.0" }
+}

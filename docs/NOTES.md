@@ -1,0 +1,113 @@
+# Presenter notes
+
+Plain-language notes for each step of the tower work. Use them when presenting.
+Every number below comes from running the real model; none is made up.
+
+## Phase 0 – Baseline
+
+- We saved the whole working project as one commit before changing anything.
+- If something breaks later, we can always go back to this point.
+
+## Phase 1 – The data behind the tower
+
+- The model reads a sentence in 28 steps. We call each step a floor. Floor 0 is the raw words.
+- For every word on every floor we now record how much its meaning-vector **turned** since the floor below.
+- We show that turn as an angle. 0° means "did not change". 90° means "completely different direction".
+- What the real numbers look like: the first step (floor 0 to 1) turns every word by about 80–90°. After that a normal step is about 20°, and the biggest is between 35° and 60°, depending on the sentence.
+- Because we use an angle, one simple scale (0° to about 91°) shows both the big first step and the small later ones. Nothing is cut off or stretched.
+- The very first word of a sentence behaves oddly in this model: it changes a lot on floors 1–3 and then almost freezes (under 1° per floor) from floor 4 to 26. We draw it as it is, but we do not let it set the scale, and the legend says so.
+- Attention is "which earlier words a word looks at". The model has 16 attention heads per floor. By default we show their **average**, and say that it is an average.
+- An honest surprise: from floor 4 up, most of that average attention (roughly half to nine tenths) goes to the first word. We show this as it is.
+- Each example now has a short story: at most 4 captions of at most 12 words. Every caption is checked by code against the model, so a caption cannot say something the model did not do.
+- Example of a messy but true caption: on floor 18 the model briefly guesses "are" after "The dog near the trees", then corrects itself to "is" by floor 25.
+
+## Phase 2 – The tower (structure only)
+
+- The Lab now opens on a **tower**. It is the model's own shape: 29 floors stacked up, floor 0 at the bottom (the words as typed) and floor 28 at the top (the answer).
+- Each floor is a see-through plate. On it sits one ball for every word piece of the sentence.
+- A thin line joins the same word from floor to floor, so you can follow one word all the way up.
+- Where a ball sits means only three plain things: left-to-right is the order of the words, up is the floor, and depth is which sentence. No measurement is hidden in the position.
+- The sentence is written along the bottom. When the model splits a word into pieces ("fish" + "erman"), the pieces sit together so it still reads as one word.
+- The ruler on the left lists floors 0 to 28 and marks where you are. Click a number to go there.
+- Scroll, or press the up and down arrows, to move one floor at a time. The camera glides; it does not jump. Dragging still turns the view, and pinch or Ctrl + scroll zooms.
+- "Whole tower" shows everything at once. "Play" rides from the bottom floor to the top.
+- Clicking a ball tells the program exactly which word and which floor you clicked. We tested this from far away and from close up.
+- At this stage all balls and lines look the same on purpose. The real measurements are added in the next phase.
+- The earlier view is still there under "Space view".
+
+## Phase 3 – Real measurements on the tower
+
+- Now the tower shows what the model actually did. Each thing you see stands for exactly one measurement.
+- **Glow and line thickness** = how much that word changed since the floor below. A bright ball on a thick line means a big change. A dim ball on a thin line means it barely moved. The legend prints the scale (0° to about 91°).
+- You can see at a glance that the first floor changes everything a lot, and that the first word of the sentence goes dim and stays dim from floor 4 up.
+- **Arcs** on the current floor show which earlier words the selected word is looking at. A thicker arc means a bigger share of its attention. A pulse runs from the word being looked at to the word doing the looking.
+- By default the arcs are the **average of the model's 16 attention heads**, and the legend says so. You can pick one head from the menu or with the [ and ] keys.
+- Honest result: on most floors the fattest arc goes to the first word. That is what this model does, so we show it.
+- Floor 0 is just the typed words, so there are no arcs there. One line says so.
+- **Labels** next to the last word show the model's best guess for the next word, with its probability, on every floor. A faint label means the model is unsure. The label on the top floor is boxed: that one is the model's real answer.
+- Clicking a ball opens a small drawer: the top 5 guesses, the words it looks at most, and how alike it is to the same word in the other sentences.
+- Selecting a word draws a white ring around it. We never make it brighter, because brightness already means "how much it changed".
+- Two cautions we keep on screen as one line each: guesses are rough on early floors, and attention shows where a word looks, not why the model answers as it does.
+
+## Phase 4 – Comparing sentences
+
+- Some examples have two or three sentences. The "Compare" button gives each sentence its **own tower**, standing side by side. They never share the same space, so nothing is drawn on top of anything else.
+- Compare is off when you start. One click (or the C key) turns it on or off.
+- Each tower has its own colour, its own sentence written along the bottom, and its own next-word guesses.
+- Where two sentences contain the same word, a **bridge** joins the two balls on every floor.
+- A thick, bright bridge means the model treats the word the same way in both sentences on that floor. A thin, faint bridge means it treats them differently. The number behind it is the similarity of the two states, measured in all 1,024 dimensions.
+- The "bank" example: at floor 0 all three bridges are full, because the word alone is identical. Going up, the bridge from the river bank thins out (thinnest at floor 9, similarity 0.53) and then partly recovers (about 0.8 at the top). The bridge between the two money banks stays thick the whole way (never below 0.87).
+- The "cannot see ahead" example: the two sentences differ only in the last word, and all 12 earlier words have full bridges on every floor. That is the model reading left to right.
+- If the word you selected is shared, only its bridges are drawn, so one comparison is easy to read. Otherwise all shared words are joined.
+- When you go close to a floor with several towers, only that floor and the ones next to it are drawn, so the rows read like lines of text. The other floors are hidden, not dimmed, because brightness already has a meaning.
+- The tower now uses a longer camera lens, so the columns look straight and parallel, like a building drawing.
+
+## Phase 5 – Guiding the viewer and a cleaner screen
+
+- The site now **opens on the LLM Lab**. The star map of concepts is the second tab, called "Concept map".
+- The top of the screen has only: the two tabs, a "More" menu, "Present" and "?". Fusion, Lens, the Tour and the earlier "Space view" are inside "More". Old links still work.
+- **Story**: press the Story button (or S). The example plays as three or four short captions. For each one the camera goes to the right floor and the right word by itself. Press Esc, or move yourself, and you are back in control.
+- Every caption is one of the checked sentences from Phase 1, so the story can only say things the model really did.
+- **Present**: press P (or the Present button). All buttons and panels disappear and the page goes full screen. Only the tower, its words and the captions stay. Press P or Esc to get the controls back. Good for the demo.
+- There are no side panels and no paragraphs on the main screen any more. Each control has a short name. Hover over anything to get a longer explanation, or open the "?" page, which is now the one place where everything is explained.
+- Three honest warnings stay on screen, one short line each: guesses are rough low down; arcs show where a word looks, not why; gliding between floors is only animation.
+- "Your text" (in More) lets you type your own sentence and see its tower. This needs the small local server, and the menu says so when the server is not running.
+- The first time you open the Concept map it plays its opening animation, as before.
+- We also removed leftover code and styles that nothing used.
+
+## Phase 6 – Touch it: switch one part of the model off
+
+- A language model has many small parts called attention heads: 16 on each of the 28 floors. Each head lets words look at other words in its own way.
+- Now you can **switch one head off** and run the model again. Everything below that floor stays the same; everything above it is computed again without that head.
+- The bright tower is the new run. Behind it, from that floor up, stands a **faint copy of the original run**. Short bridges join each word to its copy: a thick bridge means the removal hardly changed that word, a thin one means it changed a lot.
+- One line under the controls gives the answer before and after, for example: "Floor 2 · head 5 removed: green 75% → , 17% · green now 0%". Where a floor's guess changed, the old guess is shown as "was …".
+- "Reset" brings the untouched model back.
+- How to do it: click an arc on a floor, then press Delete. An arc is the average of 16 heads, so the program picks the one head that carries most of that arc and tells you which.
+- On the public site there is no model running, so we recorded a few removals per example. They are in the "Remove a head…" menu. With the local server you can remove any head.
+- We did not hand-pick the recorded ones for looks. The program tried all 448 heads and kept the one that hurts the answer most and the one that helps it most.
+- Honest results: removing floor 1 head 4 makes "Tokyo" disappear completely (47% to 0%). But removing the famous-looking "copy" head (floor 4 head 11) barely matters: "green" only drops from 75% to 72%. The model has other ways to get there. Some heads even make the answer better when removed.
+- We checked in code that a removal takes away exactly that one head's contribution and nothing else, and that the floors below it are identical to the bit.
+
+## Phase 7 – Documentation
+
+- The README is rewritten in plain words. It now starts with the tower, because that is the main thing we show.
+- It has a table that says what each thing on screen means, a list of keys, what each example shows, and how to run and rebuild everything.
+- It lists every check the code makes against the model, so a reader can see why the pictures can be trusted.
+- The report (`report/report.tex`) describes the tower under the course topics it uses: transformations and instancing, camera and projection, lighting and shaders, generated geometry, picking, and animation.
+- All report figures were taken again from the current site: four of the tower, four of the concept map.
+- Two parts are left empty on purpose, in both the README and the report: **who did what**, and **how AI tools were used**. The team has to write these.
+- Still to do by hand: add team names and the site link, and compile the report once (it has not been compiled yet).
+
+## After a review – four fixes
+
+- Removing a head now acts on the sentence you are looking at. Before, it always changed the first sentence, even if you had clicked in the second tower.
+- We ran the tower tests against a plain web server with no model running, to be sure the public site works. All 81 checks pass there.
+- Old links to the earlier view still do what they did (for example a link with the guess table opens that table).
+- We looked at every story step on screen. Three captions talked about "every floor" while the camera showed only three floors, so those steps now show the whole tower. One caption quoted a number that was not drawn anywhere, so we replaced it. Close-up steps on a shared word now open the small drawer, which shows the exact similarity the caption mentions.
+- One old concept-map test failed now and then. It uploaded a fresh screenshot each time, so its input kept changing. It now uses one fixed picture.
+
+## Running it without surprises
+
+- Start **one** server, not two. `python3 tools/serve.py` shows the recorded examples. `cd pipeline && uv run python llm_server.py` does the same and also runs the model. Both now refuse to start if the port is already taken.
+- Open `http://127.0.0.1:8000`.
+- If the page looks half broken after the files changed, press Cmd + Shift + R once. Browsers keep old files for a while; both servers now tell the browser to check for new ones.
