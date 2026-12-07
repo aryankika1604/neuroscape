@@ -5,9 +5,11 @@ Gate 4  is concept fusion interesting?
 Gate 5  which pooling makes the layer view show a progression?
 
 Gates 2 (modality gap) and 3 (browser parity) need images / a browser and are
-run later by build.py --images and tools/parity.html.
+run later by build.py and tools/parity.html. The results are in SPIKE.md.
 
 Run:  uv run python spike.py
+
+main() at the bottom runs the three gates in order; each gate is one function.
 """
 from __future__ import annotations
 
