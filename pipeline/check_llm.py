@@ -13,7 +13,7 @@ import sys
 import numpy as np
 import torch
 
-from llm_trace import (DEFAULT_MODEL, FROZEN_DEG, change_degrees, change_matrix, change_summary, cosine_matrices,
+from llm_trace import (DEFAULT_MODEL, FROZEN_DEG, answer_floor, change_degrees, change_matrix, change_summary, cosine_matrices,
                        final_norm, head_slice, intervene, load_llm, run_sentence, shared_projection, trace, unpack)
 
 errors: list[str] = []
@@ -112,6 +112,26 @@ def main():
     check(meta["format"] == 2 and arrays["change"].shape == (L, meta["count"]), "format 2 with a [L, N] change array")
     check(np.allclose(arrays["change"][:, :T], ch, atol=1e-6), "the stored change equals the one checked above")
     check(len(blob) < 2_000_000, f"the file is {len(blob) / 1e3:.0f} kB (limit 2 MB)")
+
+    print("the floor where the answer appears (tower: first look)")
+    # the two sentences above only settle on the top floor; the third one settles lower down
+    c = run_sentence(llm, "The capital of Japan is")
+    meta_c, arrays_c = unpack(trace(llm, ["The capital of Japan is"], runs=[c]))
+    for name, r, m, arr, k in (("river bank", a, meta, arrays, 0), ("money bank", b, meta, arrays, 1), ("capital", c, meta_c, arrays_c, 0)):
+        ans, tops = m["sentences"][k]["answer"], r["lens_id"][:, -1, 0]
+        final = int(r["model_logits"][-1].argmax())
+        f = ans["floor"]
+        check(ans["text"] == llm.tok.decode([final]) and abs(ans["p"] - float(r["lens_p"][-1, -1, 0])) < 1e-6,
+              f"{name}: the stored answer {ans['text']!r} ({ans['p']:.2f}) is the model's own top next word")
+        check(f == answer_floor(tops) and (tops[f:] == final).all() and (f == 0 or tops[f - 1] != final),
+              f"{name}: from floor {f} up the top guess is that word on every floor, and on floor {f - 1} it is not")
+        # the same floor, read back from the arrays the browser gets
+        last = m["sentences"][k]["start"] + len(r["ids"]) - 1
+        stored = np.array(m["vocab"])[arr["lensId"][:, last, 0]]
+        check((stored[f:] == ans["text"]).all() and (f == 0 or stored[f - 1] != ans["text"]), f"{name}: the trace file gives the same floor")
+    check(0 < meta_c["sentences"][0]["answer"]["floor"] < L, "capital: the answer appears part of the way up, not only at the top")
+    check(answer_floor(np.array([3, 5, 5, 2, 5, 5])) == 4 and answer_floor(np.array([7])) == 0 and answer_floor(np.array([1, 2, 3])) == 2,
+          "a guess that appears, goes and comes back counts from where it stays")
 
     print("switching one attention head off (tower: remove a head)")
     layer, head = 4, 10                                     # layer 4, head 11 as the viewer counts them

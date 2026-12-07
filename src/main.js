@@ -91,7 +91,8 @@ function applyDeepLink(app, tour, params, delay) {
   }, delay);
 }
 
-// Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=)
+// Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=;
+//                   play= and story= both start the ride with captions)
 //                   ?trace=repeat&cut=2-5      the same example with floor 2, head 5 switched off
 //                   ?trace=repeat&floor=4&head=11   one attention head instead of the average
 // Space view:       ?view=space&trace=capital&layer=24&token=4&attn=1&head=3&paths=all&table=1&play=1
@@ -116,7 +117,11 @@ async function openLab(lab, params) {
   if (params.has('compare')) lab.tower.setCompare(true);
   if (params.has('story')) lab.tower.startStory();
   else if (params.has('play')) lab.play();
+  // A plain visit (no link to a particular state): the default example plays by itself, once.
+  else if (lab.kind === 'tower' && !LAB_PARAMS.some((k) => params.has(k))) lab.tower.firstLook();
 }
+
+const LAB_PARAMS = ['trace', 'floor', 'layer', 'token', 'head', 'cut', 'compare', 'view', 'table', 'paths', 'attn'];
 
 main().catch((err) => {
   console.error(err);

@@ -66,6 +66,16 @@ export class Trace {
   /** Guided reading of the example: [{ layer, sentence, pos, text, head? }] (may be empty). */
   get story() { return this.meta.story ?? []; }
 
+  /** One line shown above the tower, e.g. "What word comes next?" ('' if the trace has none). */
+  get question() { return this.meta.question ?? ''; }
+
+  /**
+   * The model's real next word after sentence k and the floor where it appears:
+   * { floor, text, p }. From `floor` up, the top guess read off the last token is `text`
+   * on every floor. Computed by the pipeline (llm_trace.answer_floor) and checked there.
+   */
+  answer(k) { return this.meta.sentences[k]?.answer ?? null; }
+
   /** Index of the token at position `pos` of sentence k. */
   at(k, pos) { return this.meta.sentences[k].start + pos; }
 

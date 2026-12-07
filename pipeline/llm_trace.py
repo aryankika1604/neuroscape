@@ -295,6 +295,14 @@ def change_summary(change: np.ndarray, first: np.ndarray) -> dict:
     }
 
 
+def answer_floor(top_ids: np.ndarray) -> int:
+    """The floor where the answer appears: the first layer from which the top next-word guess
+    is the model's final one on every layer up to the top. `top_ids` is that guess per layer,
+    [L+1]. The top layer always qualifies, so there is always such a floor."""
+    top_ids = np.asarray(top_ids)
+    return next(layer for layer in range(len(top_ids)) if (top_ids[layer:] == top_ids[-1]).all())
+
+
 def intervene(llm: LLM, sentence: str, layer: int, head: int, title: str = "") -> bytes:
     """Switch one attention head off and pack the result next to the untouched run.
 
@@ -322,7 +330,7 @@ def intervene(llm: LLM, sentence: str, layer: int, head: int, title: str = "") -
 
 def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus: str | None = None,
           story: list[dict] | None = None, compare: bool = False,
-          runs: list[dict] | None = None, intervention: dict | None = None) -> bytes:
+          runs: list[dict] | None = None, intervention: dict | None = None, question: str = "") -> bytes:
     """Run the sentences and pack everything the viewer needs into one binary container.
     `runs` may hold forward passes that were already made (one per sentence)."""
     sentences = [s.strip() for s in sentences if s.strip()][:MAX_SENTENCES]
@@ -365,6 +373,8 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
         "format": 2, "model": llm.model_id, "nLayers": llm.n_layers, "nHeads": llm.n_heads,
         "dim": llm.dim, "topK": TOPK, "radius": RADIUS, "count": int(n),
         "title": title, "note": note, "focus": focus,
+        # one line shown above the tower, e.g. "What word comes next?" ("" = none)
+        "question": question,
         "change": change_summary(change, first),
         # a short guided reading of the example: [{layer, sentence, pos, text, head?}]
         "story": story or [], "storyCompare": bool(compare),
@@ -376,6 +386,12 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
             # the text the model actually saw (long sentences are cut to MAX_TOKENS tokens)
             "text": r["kept_text"], "truncated": bool(r["truncated"]),
             "start": int(starts[k]), "tokens": r["tokens"], "ids": [int(i) for i in r["ids"]],
+            # the model's real next word (top layer), and the floor from which the guess read
+            # off the last token is that word and stays that word
+            "answer": {
+                "floor": int(answer_floor(r["lens_id"][:, -1, 0])),
+                "text": llm.tok.decode([int(r["lens_id"][-1, -1, 0])]), "p": float(r["lens_p"][-1, -1, 0]),
+            },
         } for k, (s, r) in enumerate(zip(sentences, runs))],
         "vocab": [vocab[int(i)] for i in vocab_ids],
     }

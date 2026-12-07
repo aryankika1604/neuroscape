@@ -32,8 +32,10 @@ const screenOf = (i, l) => ev((i, l) => {
   return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
 }, i, l);
 
-await page.goto(`${BASE}/index.html`, { waitUntil: 'load' });       // no parameters at all
-await page.waitForFunction(() => window.neuroscape?.lab?.trace, { timeout: 20000 });
+// A plain visit plays the "capital" example by itself; that is tested in e2e_first.mjs.
+// A link that names an example opens it and waits for the viewer, which is what this file needs.
+await page.goto(`${BASE}/index.html?trace=bank`, { waitUntil: 'load' });
+await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'bank', { timeout: 20000 });
 await sleep(2800);
 
 // The site must work as a plain static site. With the local model server (llm_server.py) every check runs;
@@ -158,16 +160,10 @@ const a2 = await az();
 check('drag still orbits, and the chosen angle is kept when changing floor', Math.abs(a1 - a0) > 0.1 && Math.abs(a2 - a1) < 0.02 && await floorNow() === 9, { a0, a1, a2 });
 await page.screenshot({ path: `${shots}e2e-tower-floor.png` });
 
-// ------------------------------------------------------------ whole tower, play
+// ------------------------------------------------------------ whole tower  (Play: see "story" and "remove a head" below)
 await page.click('#tw-whole'); await sleep(1700);
 check('"Whole tower" returns to the overview', await ev(() => neuroscape.lab.tower.pose === 'overview'));
-await ev(() => neuroscape.lab.tower.setFloor(0, { animate: false })); await sleep(400);
-await page.click('#tw-play'); await sleep(3200);
-const riding = await ev(() => ({ playing: neuroscape.lab.tower.playing, floor: neuroscape.lab.tower.scene.floor, cam: neuroscape.lab.tower.camFloor, label: document.getElementById('tw-play').textContent }));
-check('Play rides upwards from floor 0', riding.playing && riding.floor > 1.5 && riding.floor < 8 && Math.abs(riding.cam - riding.floor) < 1 && riding.label === 'Pause', riding);
-await ev(() => { neuroscape.lab.tower.playRate = 14; }); await sleep(3000);
-const top = await ev(() => ({ playing: neuroscape.lab.tower.playing, floor: neuroscape.lab.tower.floor, now: document.querySelector('#ruler .now')?.dataset.f }));
-check('the ride ends on the top floor', !top.playing && top.floor === 28 && top.now === '28', top);
+await ev(() => neuroscape.lab.tower.setFloor(28, { animate: false })); await sleep(900);
 
 // ------------------------------------------------------------ real encodings
 await page.click('#tw-whole'); await sleep(1500);
@@ -349,28 +345,30 @@ check('"Tower view" comes back', await ev(() => neuroscape.lab.kind === 'tower' 
 const fps = await ev(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 > 2000) res(n / 2); else requestAnimationFrame(f); }; requestAnimationFrame(f); }));
 check('60 fps on the whole tower at dpr 2', fps > 55, fps);
 
-// ------------------------------------------------------------ story mode
-await page.click('#tw-story'); await sleep(2600);
+// ------------------------------------------------------------ Play: the story ride
+await page.click('#tw-play'); await sleep(2600);
 const story = async () => ev(() => { const t = neuroscape.lab.tower, tr = t.trace, st = t.story ? tr.story[t.story.i] : null, cap = document.getElementById('caption');
-  return { on: !!t.story, i: t.story?.i, caption: cap.hidden ? null : cap.querySelector('span').textContent, count: cap.hidden ? null : cap.querySelector('small').textContent, want: st?.text, floor: t.floor, layer: st?.layer,
-    sel: t.scene.selected, token: st ? tr.at(st.sentence, st.pos) : -1, compare: t.compare, button: document.getElementById('tw-story').textContent, travelling: !!neuroscape.rig.travel, pose: t.pose }; });
+  return { on: !!t.story, i: t.story?.i, caption: cap.hidden ? null : cap.querySelector('span').textContent, hint: cap.hidden ? null : cap.querySelector('small')?.textContent, want: st?.text, floor: t.floor, layer: st?.layer,
+    sel: t.scene.selected, token: st ? tr.at(st.sentence, st.pos) : -1, compare: t.compare, button: document.getElementById('tw-play').textContent, travelling: !!neuroscape.rig.travel, pose: t.pose }; });
+// go on at once instead of waiting out the hold; the next caption is then held as usual
+const next = () => ev(() => { const s = neuroscape.lab.tower.story; s.t = s.hold; });
 const s1 = await story();
-check('Story: the first caption shows and the camera goes to its floor and token', s1.on && s1.i === 0 && s1.caption === s1.want && s1.count.startsWith('1 of 4') && s1.floor === s1.layer && s1.sel === s1.token && s1.compare && s1.button === 'Stop story' && s1.caption.split(/\s+/).length <= 12, s1);
-await ev(() => { neuroscape.lab.tower.story.wait = 0.05; }); await sleep(2600);
+check('Play: the first caption shows and the camera goes to its floor and token', s1.on && s1.i === 0 && s1.caption === s1.want && s1.hint.includes('take over') && s1.floor === s1.layer && s1.sel === s1.token && s1.compare && s1.button === 'Pause' && s1.caption.split(/\s+/).length <= 12, s1);
+await next(); await sleep(2600);
 const s2 = await story();
-check('Story: the next step moves to floor 9', s2.on && s2.i === 1 && s2.caption === s2.want && s2.floor === 9 && s2.layer === 9 && s2.sel === s2.token && s2.pose === 'floor', s2);
+check('Play: the floor glides to the next step, floor 9, and its caption appears there', s2.on && s2.i === 1 && s2.caption === s2.want && s2.floor === 9 && s2.layer === 9 && s2.sel === s2.token && s2.pose === 'floor', s2);
 await page.screenshot({ path: `${shots}e2e-tower-story.png` });
-check('Story: close up on a shared word the drawer gives the similarities (0.53 to both money banks)', await ev(() => [...document.querySelectorAll('#panel .twin .s')].map((e) => e.textContent).join() === '0.53,0.53'));
-await ev(() => { neuroscape.lab.tower.story.wait = 0.05; }); await sleep(2600);
+check('Play: close up on a shared word the drawer gives the similarities (0.53 to both money banks)', await ev(() => [...document.querySelectorAll('#panel .twin .s')].map((e) => e.textContent).join() === '0.53,0.53'));
+await next(); await sleep(2600);
 const s2b = await story();
-check('Story: a step about every floor is shown on the whole tower', s2b.on && s2b.i === 2 && s2b.caption === 'The two money banks stay close on every floor.' && s2b.pose === 'overview' && await ev(() => neuroscape.lab.tower.scene.slab === Infinity && document.getElementById('panel').hidden), s2b);
+check('Play: a step about every floor is shown on the whole tower', s2b.on && s2b.i === 2 && s2b.caption === 'The two money banks stay close on every floor.' && s2b.pose === 'overview' && await ev(() => neuroscape.lab.tower.scene.slab === Infinity && document.getElementById('panel').hidden), s2b);
 await page.keyboard.press('Escape'); await sleep(300);
 const s3 = await story();
-check('Esc hands control back: the story stops where it is', !s3.on && s3.caption === null && s3.floor === 9 && s3.button === 'Story', s3);
+check('Esc hands control back: the ride stops where it is', !s3.on && s3.caption === null && s3.floor === 9 && s3.button === 'Play', s3);
 await ev(() => neuroscape.lab.tower.setFloor(9)); await sleep(1500);
-await page.click('#tw-story'); await sleep(1200);
+await page.click('#tw-play'); await sleep(1200);
 await page.mouse.move(760, 330); await page.mouse.wheel({ deltaY: -120 }); await sleep(600);
-check('moving a floor yourself also ends the story', await ev(() => !neuroscape.lab.tower.story && document.getElementById('caption').hidden));
+check('moving a floor yourself also ends the ride', await ev(() => !neuroscape.lab.tower.story && document.getElementById('caption').hidden));
 await ev(() => neuroscape.lab.tower.setCompare(false)); await sleep(1300);
 
 // ------------------------------------------------------------ one key hides every control
@@ -414,7 +412,7 @@ const cut = await ev(() => {
   return { iv, ghost: sc.ghost, towers: sc.towers, spheres: sc.spheres.count, expectSpheres: T * (L + 1) + T * (L + 1 - iv.layer), picks: sc.space.count, floors: sc.floors.count,
     ghostZ: sc.towerZ[1] - sc.towerZ[0], dim: ghost[1] / solid[1], bridges: sc.bridgeList.length, expectBridges: T * (L + 1 - iv.layer), cosErr, below, same, moved,
     note, expectNote: `${pct(rec.before.p)} →`, top: t.guesses[L].text, topIs: tr.lens(L, tr.lastOf(0))[0].p, was: t.was.length, wasBelow: t.was.filter((w) => w.layer < iv.layer).length,
-    wasTop: t.was.find((w) => w.layer === L)?.text, compareOff: document.getElementById('tw-compare').disabled, story: document.getElementById('tw-story').disabled,
+    wasTop: t.was.find((w) => w.layer === L)?.text, compareOff: document.getElementById('tw-compare').disabled, story: tr.story.length === 0,
     legend: document.getElementById('twlegend').textContent.includes('Faint = before the head was removed'), floor: t.floor, base: !!lab.base, title: document.getElementById('tw-example').selectedOptions[0].textContent };
 });
 check('removing floor 2 head 5: the changed run is the tower, the untouched run a faint ghost behind it from floor 2 up', cut.iv.layer === 2 && cut.iv.head === 4 && cut.ghost.from === 2 && cut.towers.join() === '0,1'
@@ -423,6 +421,14 @@ check('bridges join each word to its ghost: full where nothing changed, thinner 
 check('one line gives the answer before and after: green 75% -> not green', cut.note.startsWith('Floor 2 · head 5 removed: green 75% →') && cut.note.includes('green now 0%') && cut.note.endsWith('Reset') && cut.top !== 'green 75%' && cut.wasTop === 'was green 75%', cut);
 check('the original guesses are shown as "was ..." only from the removed floor up, where they differ', cut.was > 3 && cut.wasBelow === 0 && cut.legend && cut.compareOff && cut.story, cut);
 await page.screenshot({ path: `${shots}e2e-tower-removed.png` });
+// a trace without a story (a removed head, or your own text): Play is a steady ride to the top
+await ev(() => neuroscape.lab.tower.setFloor(0, { animate: false })); await sleep(500);
+await page.click('#tw-play'); await sleep(3200);
+const riding = await ev(() => ({ playing: neuroscape.lab.tower.playing, story: !!neuroscape.lab.tower.story, floor: neuroscape.lab.tower.scene.floor, cam: neuroscape.lab.tower.camFloor, label: document.getElementById('tw-play').textContent }));
+check('without a story, Play rides steadily upwards from floor 0', riding.playing && !riding.story && riding.floor > 1.5 && riding.floor < 8 && Math.abs(riding.cam - riding.floor) < 1 && riding.label === 'Pause', riding);
+await ev(() => { neuroscape.lab.tower.playRate = 14; }); await sleep(3000);
+const top = await ev(() => ({ playing: neuroscape.lab.tower.playing, floor: neuroscape.lab.tower.floor, now: document.querySelector('#ruler .now')?.dataset.f }));
+check('the ride ends on the top floor', !top.playing && top.floor === 28 && top.now === '28', top);
 await page.click('#tw-reset'); await sleep(1500);
 check('Reset returns to the untouched model on the same floor', await ev(() => { const lab = neuroscape.lab; return !lab.trace.intervention && !lab.base && lab.tower.scene.towers.join() === '0' && !lab.tower.scene.ghost && lab.tower.floor >= 2 && lab.tower.guesses[28].text === 'green 75%' && !document.querySelector('#context .row.note'); }));
 
@@ -487,7 +493,7 @@ await page.click('#tw-run');
 await page.waitForFunction(() => neuroscape.lab.trace.meta.title === 'Your text', { timeout: 60000 });
 await sleep(1500);
 const own = await ev(() => { const t = neuroscape.lab.tower, tr = t.trace;
-  return { kind: neuroscape.lab.kind, sentences: tr.meta.sentences.length, spheres: t.scene.spheres.count, T: tr.sentence(0).tokens.length, story: document.getElementById('tw-story').disabled, compare: document.getElementById('tw-compare').disabled,
+  return { kind: neuroscape.lab.kind, sentences: tr.meta.sentences.length, spheres: t.scene.spheres.count, T: tr.sentence(0).tokens.length, story: tr.story.length === 0, compare: document.getElementById('tw-compare').disabled,
     option: document.getElementById('tw-example').selectedOptions[0].textContent, scale: tr.turnScale, guesses: t.guesses.length }; });
 check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 60 && own.guesses === 29, own);
 check('a typed sentence has no story (nothing was checked for it) but can be compared', own.story && !own.compare, own);

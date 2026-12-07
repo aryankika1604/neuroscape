@@ -25,16 +25,35 @@ from common import DATA
 import torch
 
 from common import device
-from llm_trace import DEFAULT_MODEL, intervene, load_llm, next_token_probs, run_sentence, trace, unpack
+from llm_trace import DEFAULT_MODEL, answer_floor, intervene, load_llm, next_token_probs, run_sentence, trace, unpack
 
 STORY_MAX_STEPS = 4
 STORY_MAX_WORDS = 12
 
+# The first example is the one the Lab opens on. Its "question" is the one line shown above
+# the tower, and on a first visit its story plays by itself up to the floor where the answer
+# appears (see verify: that floor must be a story step).
 # A story step is {layer, sentence, pos, text} plus an optional 0-based attention "head" and
 # an optional "whole": True for a step about every floor, which is shown on the whole tower.
 # `pos` may be negative (counted from the end of the sentence) or a token string; it is
 # resolved to a plain position before it is written to the trace.
 EXAMPLES = [
+    {
+        "id": "capital", "title": "Watching an answer form", "focus": " is", "compare": False,
+        "sentences": [
+            "The capital of Japan is",
+            "The capital of France is",
+            "The Eiffel Tower is located in the city of",
+        ],
+        "note": "The guess read off each layer only becomes Tokyo or Paris around layers 21 to 24 of 28.",
+        "question": "What word comes next?",
+        "story": [
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "The sentence climbs through 28 layers of the model."},
+            {"layer": 17, "sentence": 0, "pos": -1, "text": "From floor 17 it expects a blank, not a city."},
+            {"layer": 24, "sentence": 0, "pos": -1, "text": "Tokyo becomes the top guess at floor 24 and stays."},
+            {"layer": 28, "sentence": 0, "pos": -1, "text": "The top floor is the real answer: Tokyo, 47%."},
+        ],
+    },
     {
         "id": "bank", "title": "One word, three contexts", "focus": " bank", "compare": True,
         "sentences": [
@@ -49,21 +68,6 @@ EXAMPLES = [
             {"layer": 9, "sentence": 0, "pos": -1, "text": "By floor 9 the river bank is least like the others."},
             {"layer": 9, "sentence": 1, "pos": -1, "whole": True, "text": "The two money banks stay close on every floor."},
             {"layer": 28, "sentence": 0, "pos": -1, "text": "At the top the river bank has partly come back."},
-        ],
-    },
-    {
-        "id": "capital", "title": "Watching an answer form", "focus": " is", "compare": False,
-        "sentences": [
-            "The capital of Japan is",
-            "The capital of France is",
-            "The Eiffel Tower is located in the city of",
-        ],
-        "note": "The guess read off each layer only becomes Tokyo or Paris around layers 21 to 24 of 28.",
-        "story": [
-            {"layer": 0, "sentence": 0, "pos": -1, "whole": True, "text": "Beside the last word: the model’s guess, floor by floor."},
-            {"layer": 19, "sentence": 0, "pos": -1, "text": "Floor 19: it expects a blank, not a city."},
-            {"layer": 24, "sentence": 0, "pos": -1, "text": "Tokyo becomes the top guess at floor 24 and stays."},
-            {"layer": 28, "sentence": 0, "pos": -1, "text": "The top floor is the real answer: Tokyo, 47%."},
         ],
     },
     {
@@ -182,7 +186,7 @@ def pick_interventions(llm, sentence: str, extra: list[tuple[int, int]]) -> list
     return out
 
 
-def verify(example_id: str, runs: list[dict], llm) -> None:
+def verify(example_id: str, runs: list[dict], llm, story: list[dict]) -> None:
     """Every figure quoted in a note or a story step (and in the README and report) is asserted
     here over ALL layers, so the text cannot drift away from what the model does."""
     L = llm.n_layers
@@ -193,9 +197,8 @@ def verify(example_id: str, runs: list[dict], llm) -> None:
     top_p = lambda k: float(runs[k]["lens_p"][L, -1, 0])                        # noqa: E731
     pair = lambda a, b: [cos(last(a, layer), last(b, layer)) for layer in range(L + 1)]   # noqa: E731
 
-    def stable_from(k):
-        ids = runs[k]["lens_id"][:, -1, 0]
-        return next(layer for layer in range(L + 1) if (ids[layer:] == ids[-1]).all())
+    stable_from = lambda k: answer_floor(runs[k]["lens_id"][:, -1, 0])          # noqa: E731
+    blank = lambda text: "_" in text and text.strip("_ ") == ""                 # noqa: E731
 
     if example_id == "bank":
         money = pair(1, 2)
@@ -208,9 +211,12 @@ def verify(example_id: str, runs: list[dict], llm) -> None:
     elif example_id == "capital":
         assert [top(k) for k in range(3)] == [" Tokyo", " Paris", " Paris"]
         assert all(21 <= stable_from(k) <= 24 for k in range(3)), [stable_from(k) for k in range(3)]
-        assert guess(0, 19).strip("_ ") == "" and "_" in guess(0, 19), guess(0, 19)             # step 2: a blank ...
-        assert float(runs[0]["lens_p"][19, -1, 0]) > 0.8                                         # ... held with confidence
-        assert stable_from(0) == 24                                                             # step 3
+        assert L == 28                                                                          # step 1
+        assert all(blank(guess(0, layer)) for layer in range(17, 24)), [guess(0, layer) for layer in range(17, 24)]   # step 2: a blank
+        assert not blank(guess(0, 16)) and not any(blank(guess(0, layer)) for layer in range(24, L + 1))  # ... from floor 17, until Tokyo
+        assert stable_from(0) == 24 and guess(0, 23) != " Tokyo"                                # step 3
+        # the first look rides the story up to the floor where the answer appears: it must be a step
+        assert any(s["layer"] == stable_from(0) and s["sentence"] == 0 for s in story), "no story step at the answer floor"
         assert abs(top_p(0) - 0.47) < 0.01, top_p(0)                                            # step 4
     elif example_id == "lookahead":
         k = len(runs[0]["ids"]) - 1
@@ -256,9 +262,10 @@ def main():
     index = []
     for ex in EXAMPLES:
         runs = [run_sentence(llm, s) for s in ex["sentences"]]
-        verify(ex["id"], runs, llm)
         story = resolve_story(ex, runs, llm.n_layers, llm.n_heads)
-        blob = trace(llm, ex["sentences"], ex["title"], ex["note"], ex["focus"], story=story, compare=ex["compare"])
+        verify(ex["id"], runs, llm, story)
+        blob = trace(llm, ex["sentences"], ex["title"], ex["note"], ex["focus"], story=story, compare=ex["compare"],
+                     runs=runs, question=ex.get("question", ""))
         assert len(blob) < 2_000_000, f"{ex['id']}: {len(blob)} bytes"
         (out / f"{ex['id']}.nst").write_bytes(blob)
         # recorded interventions on the first sentence
@@ -275,7 +282,8 @@ def main():
             (out / name).write_bytes(cut)
             iv = meta["intervention"]
             recorded.append({"file": name, **pick, "before": iv["before"], "after": iv["after"], "beforeNow": iv["beforeNow"]})
-        index.append({"id": ex["id"], "title": ex["title"], "sentences": ex["sentences"], "bytes": len(blob), "interventions": recorded})
+        index.append({"id": ex["id"], "title": ex["title"], "question": ex.get("question", ""), "sentences": ex["sentences"],
+                      "bytes": len(blob), "interventions": recorded})
 
         # Summary for a human to read before trusting the notes above.
         print(f"\n== {ex['id']}: {ex['title']}  ({len(blob) / 1e3:.0f} kB)")

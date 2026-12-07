@@ -76,7 +76,7 @@ export class Tour {
       this.say('Inside a language model. Each floor is one layer: the ride goes from the typed words at the bottom to the answer at the top.');
       await this.wait(2.5, token);
       app.lab.tower.setFloor(0);
-      app.lab.play(2.6);
+      app.lab.tower.play(2.6, true);          // the plain ride: the tour shows its own caption
       await this.wait(12, token);
 
       app.setMode('explore');

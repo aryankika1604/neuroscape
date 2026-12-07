@@ -58,8 +58,8 @@ Pieces of one word sit together. For example the model splits "fisherman" into "
 - **← →**: the next or previous word.
 - **Click a ball**: details in a small drawer (top 5 guesses, what it looks at, how alike it is to the same word in other sentences).
 - **Drag** to turn the view. **Pinch** or **Ctrl + scroll** to zoom.
-- **Space**: play, a ride from floor 0 to the top. **O**: the whole tower.
-- **S**: story. A few short captions walk you through the example. **Esc** gives control back.
+- **Space**: play. A ride up the tower with a few short captions. **O**: the whole tower.
+- When you open the page it plays the first example by itself, up to the floor where the answer appears. Any click, key or scroll stops the ride and gives you control.
 - **C**: compare. Each sentence of the example gets its own tower, side by side.
 - **[ ]**: step through the attention heads.
 - **P**: hide all controls and go full screen. **Esc** or **P** brings them back.
@@ -71,7 +71,7 @@ Pieces of one word sit together. For example the model splits "fisherman" into "
 Each caption in a story is checked by code against the model (`pipeline/build_llm.py`).
 
 - **One word, three contexts.** "bank" ends three sentences. At floor 0 the three are identical. By floor 9 the river bank is least like the two money banks (similarity 0.53). At the top it has partly come back (about 0.8). The two money banks stay close on every floor (never below 0.87).
-- **Watching an answer form.** "The capital of Japan is". At floor 19 the model expects a blank. "Tokyo" becomes the top guess at floor 24 and stays. The real answer is Tokyo, 47%.
+- **Watching an answer form.** "The capital of Japan is". From floor 17 the model expects a blank. "Tokyo" becomes the top guess at floor 24 and stays. The real answer is Tokyo, 47%.
 - **The model cannot see ahead.** Two sentences that differ only in the last word. Every earlier word is exactly the same in both, on every floor.
 - **Copying a pattern.** "red blue green yellow red blue green yellow red blue". On floor 4, head 11 puts 71% of its attention on the earlier "green". The answer is "green", 75%.
 - **Three senses of one word.** "spring" as a season, a coil and a water source. The three are furthest apart around floor 7.
@@ -116,7 +116,7 @@ Search and adding things download the CLIP model once (about 127 MB for text, 17
 ## Links that open a certain view
 
 - `?trace=bank&floor=9&compare=1` : an example, a floor, compare on
-- `?trace=capital&story=1` : play the story
+- `?trace=capital&story=1` : play the ride with captions
 - `?trace=repeat&cut=2-5` : floor 2, head 5 removed
 - `?trace=repeat&floor=4&head=11` : one attention head instead of the average
 - `?mode=explore` : the concept map. Also `?select=dog`, `?fusion=doctor,robot&alpha=0.5`, `?lens=nature,technology`, `?q=volcano`, `?layout=pca&honesty=1`, `?tour=1`

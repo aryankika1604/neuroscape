@@ -142,6 +142,9 @@ body.present #caption { bottom: 46px; }
 #caption { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); width: min(640px, 86vw); text-align: center; font-size: 19px; line-height: 1.4; text-shadow: 0 2px 12px #000, 0 0 30px #000; z-index: 6; pointer-events: none; }
 #caption small { display: block; font-size: 12px; color: var(--muted); margin-top: 6px; pointer-events: auto; }
 body.lab #caption { bottom: 96px; }
+#question { position: fixed; left: 50%; top: 66px; transform: translateX(-50%); width: max-content; max-width: 86vw; text-align: center; font-size: 28px; font-weight: 650; letter-spacing: .01em; text-shadow: 0 2px 14px #000, 0 0 34px #000; z-index: 5; pointer-events: none; }
+body.present #question { top: 22px; }
+@media (max-width: 900px) { #question { font-size: 21px; } }
 #drop { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 8, 16, .7); z-index: 15; pointer-events: none; }
 #drop div { border: 2px dashed var(--cyan); border-radius: 20px; padding: 40px 60px; font-size: 18px; color: var(--cyan); }
 #help { position: fixed; inset: 0; background: rgba(3, 5, 10, .72); display: grid; place-items: center; z-index: 18; padding: 20px; }

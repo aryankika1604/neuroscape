@@ -1,7 +1,7 @@
 // Controller for the tower view of the LLM Lab: camera poses, floor travel, input,
 // the layer ruler, the sentence written along the bottom, the next-word guess beside
-// every floor, the legend, the token drawer, story mode, removing an attention head and
-// the control strip.
+// every floor, the legend, the token drawer, the story ride (which also plays by itself
+// on a first visit), removing an attention head and the control strip.
 // The 3D objects themselves are in tower.js.
 //
 // Written with AI assistance (Claude Code).
@@ -16,6 +16,14 @@ import { SENTENCE_COLORS } from './tokenScene.js';
 
 const DEG = Math.PI / 180;
 const LENS = 28;                  // field of view in the tower, degrees: a long lens keeps the columns nearly parallel
+// The story ride. A caption appears when its floor is reached and is held for a moment;
+// then the floor glides to the next step's floor. This is animation only: no value is
+// interpolated, and every caption is checked against the model in pipeline/build_llm.py.
+const HOLD = 3.0;                 // seconds a caption is held before the ride goes on (Play)
+const HOLD_FIRST = 1.0;           // the same on a first visit, where the answer should be reached quickly
+const GLIDE_PER_FLOOR = 0.13;     // seconds of gliding per floor between two steps ...
+const GLIDE_MIN = 0.9, GLIDE_MAX = 2.2;      // ... kept within these limits
+const QUIET_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Escape', 'p', 'P'];   // do not end a ride (Esc and P are handled in chrome.js)
 const tmp = new THREE.Vector3();
 
 export class TowerView {
@@ -40,7 +48,7 @@ export class TowerView {
     this.guesses = [];              // label entries: the next-word guess beside every floor
     this.drawerOpen = false;
     this.compare = false;           // one tower per sentence, side by side
-    this.story = null;              // { i, wait } while the example's story is playing
+    this.story = null;              // { i, t, last, hold, done } while the example's story is playing or its last caption is up
     this.textOpen = false;          // the "your text" row of the strip
     this.arcSel = null;             // { from, layer, head, w } the attention arc that was clicked
     this.was = [];                  // label entries: the original guess, where an intervention changed it
@@ -51,6 +59,7 @@ export class TowerView {
     this.panel = document.getElementById('panel');
     this.legend = document.getElementById('twlegend');
     this.caption = document.getElementById('caption');
+    this.question = document.getElementById('question');
     this.ruler = document.getElementById('ruler');
     this.ruler.addEventListener('click', (e) => {
       const f = e.target.closest('[data-f]');
@@ -62,6 +71,11 @@ export class TowerView {
     this._wheel = { acc: 0, last: 0, locked: false };
     document.addEventListener('wheel', (e) => this._onWheel(e), { capture: true, passive: false });
     window.addEventListener('keydown', (e) => this._onKey(e));
+    // Any click hands control to the viewer. Taken in the capture phase, so the ride has
+    // already stopped when the click does its own work. (Play and Present deal with it themselves.)
+    document.addEventListener('pointerdown', (e) => {
+      if (this.story && !e.target.closest?.('#tw-play, #btn-present')) this.stopStory();
+    }, true);
 
     // the free screen area changes when the controls are hidden or the window is resized
     let pending = 0;
@@ -81,9 +95,17 @@ export class TowerView {
     this.ruler.hidden = !on || !this.trace;
     this.legend.hidden = true;
     this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
+    this._question();
     if (!on) { this.playing = false; this.stopStory(); return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
+  }
+
+  /** The one line above the tower that says what this example asks. */
+  _question() {
+    const text = this.visible ? this.trace?.question ?? '' : '';
+    this.question.textContent = text;
+    this.question.hidden = !text;
   }
 
   /** Every sentence as its own tower, side by side (true), or the first sentence alone (false). */
@@ -109,6 +131,7 @@ export class TowerView {
     this.arcSel = null;
     this.stopStory();
     this.select(trace.lastOf(0));
+    this._question();
     if (!this.visible) return;
     this.scene.group.visible = true;
     this._labels();
@@ -131,7 +154,8 @@ export class TowerView {
     const { width, height } = this.app.view;
     const wide = width > 900 && !document.body.classList.contains('present');     // nothing to keep clear of when presenting
     return {
-      top: bar ? bar.offsetHeight : 0, bottom: (dock ? dock.offsetHeight : 0) + (this.story ? 70 : 0),    // a caption sits above the strip
+      top: (bar ? bar.offsetHeight : 0) + (this.question.hidden ? 0 : 52),      // the question sits under the top bar
+      bottom: (dock ? dock.offsetHeight : 0) + (this.story ? 70 : 0),    // a caption sits above the strip
       left: wide ? 56 : 0, right: wide ? (drawer ? 324 : 56) : 0, width, height,
     };
   }
@@ -225,11 +249,21 @@ export class TowerView {
 
   stepFloor(d) { this.setFloor(this.floor + d); }
 
-  /** Ride from the bottom floor to the top. */
-  play(rate = 1.6) {
+  /** A ride is going on (the story, or the plain ride). */
+  get riding() { return this.playing || (!!this.story && !this.story.done); }
+
+  /**
+   * Play / Pause. An example with a story plays it: a ride from floor to floor with one
+   * caption each. A trace without one (your own text, a removed head) or `plain` gives a
+   * steady ride from the bottom floor to the top.
+   */
+  play(rate = 1.6, plain = false) {
     if (!this.trace) return;
+    const riding = this.riding;
     this.stopStory();
-    if (this.playing) { this.playing = false; return; }
+    this.playing = false;
+    if (riding) return;                                        // it was Pause
+    if (!plain && this.trace.story.length) { this.startStory(); return; }
     this.playRate = rate;
     if (this.floorTarget >= this.trace.L - 1e-3) { this.floorTarget = 0; this.pose = 'overview'; }
     if (this.pose === 'overview') this._enterFloor(this.floor, 1.0);
@@ -262,22 +296,37 @@ export class TowerView {
   // ------------------------------------------------------------------ story
 
   /**
-   * Play the example's story: each step shows its one-line caption while the camera goes to
-   * the step's floor and the step's token is selected. Esc, or any move of the viewer's own,
-   * hands control back.
+   * Play the example's story as a ride: a caption appears when its floor is reached, the
+   * step's token is selected, and after a short hold the floor glides on to the next step.
+   * The last caption stays up. Any click, key or scroll hands control back.
+   * `last` is the step to stop at, `hold` the seconds per caption; `instant` starts with
+   * the camera already in place.
    */
-  startStory() {
-    if (!this.trace?.story.length) return;
+  startStory({ last = Infinity, hold = HOLD, instant = false } = {}) {
+    const steps = this.trace?.story ?? [];
+    if (!steps.length) return;
     this.playing = false;
-    this.story = { i: -1, wait: 0 };
-    this._storyStep(0);
-    this.render();
+    this.story = { i: -1, t: 0, last: Math.min(steps.length - 1, last), hold, done: false };
+    if (instant) { this.floorTarget = this.camFloor = this.scene.floor = steps[0].layer; this.pose = 'overview'; }
+    this._storyStep(0, instant ? 0.05 : 1.0);
   }
 
-  _storyStep(i) {
+  /**
+   * On a first visit the story plays by itself, quickly, up to the floor where the answer
+   * appears (computed from the trace, see Trace.answer), and stops there.
+   */
+  firstLook() {
+    const tr = this.trace, answer = tr?.answer(0);
+    if (!this.visible || !tr || !answer || tr.intervention || !tr.story.length) return;
+    const at = tr.story.findIndex((s) => s.sentence === 0 && s.layer >= answer.floor);
+    this.startStory({ last: at < 0 ? Infinity : at, hold: HOLD_FIRST, instant: true });
+  }
+
+  /** Arrive at step i: its caption, its token, and the camera on its floor. */
+  _storyStep(i, travel = 1.0) {
     const tr = this.trace, step = tr.story[i];
     this.story.i = i;
-    this.story.wait = 6.5;                                     // seconds, counted once the camera has arrived
+    this.story.t = 0;                                          // seconds here, counted once the camera has arrived
     this.setCompare(tr.meta.storyCompare || step.sentence > 0 || this.compare);
     const token = tr.at(step.sentence, step.pos);
     this.select(token);
@@ -285,22 +334,35 @@ export class TowerView {
     this.drawerOpen = !step.whole && tr.twins(token).some((j) => tr.tokens[j].sentence !== step.sentence && this.scene.shown(j));
     this._drawerKey = '';
     this.setHead(step.head ?? -1);
-    if (step.whole) {
-      // a step about "every floor" is shown on the whole tower; its floor is only highlighted
-      this.floorTarget = step.layer;
-      this.overview(1.2);
-    } else this._setFloor(step.layer);
-    this.caption.innerHTML = `<span>${esc(step.text)}</span><small>${i + 1} of ${tr.story.length} · Esc to take over</small>`;
+    this.floorTarget = step.layer;
+    // a step about "every floor" is shown on the whole tower; its floor is only highlighted
+    if (step.whole) this.overview(1.2);
+    else if (this.pose !== 'floor') this._enterFloor(step.layer, travel);
+    this.caption.innerHTML = `<span>${esc(step.text)}</span>${i < this.story.last ? '<small>click or press a key to take over</small>' : ''}`;
     this.caption.hidden = false;
+  }
+
+  /** One frame of the ride: hold the caption, then glide to the next step's floor. */
+  _storyFrame(dt) {
+    const s = this.story, steps = this.trace.story;
+    if (s.done || this.app.rig.travel) return;
+    s.t += dt;
+    if (s.t < s.hold) return;
+    if (s.i >= s.last) { s.done = true; return; }              // the last caption stays until the viewer does something
+    const a = steps[s.i].layer, b = steps[s.i + 1].layer;
+    const glide = a === b ? 0 : Math.min(GLIDE_MAX, Math.max(GLIDE_MIN, Math.abs(b - a) * GLIDE_PER_FLOOR));
+    const u = glide ? Math.min(1, (s.t - s.hold) / glide) : 1;
+    this.floorTarget = a + (b - a) * u * u * (3 - 2 * u);      // eased, so the ride starts and stops gently
+    if (u >= 1) this._storyStep(s.i + 1);
   }
 
   stopStory() {
     if (!this.story) return;
     this.story = null;
+    this.floorTarget = Math.round(this.floorTarget);           // stopped between two floors: settle on the nearer one
     this.caption.hidden = true;
     this.drawerOpen = false;                                   // the story opened it; the viewer did not
     this._drawerKey = '';
-    this.render();
   }
 
   /** Esc: stop the story, else close the drawer or the text row. False if there was nothing to do. */
@@ -421,6 +483,7 @@ export class TowerView {
     if (!this._usable(e) || e.target !== this.app.canvas || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
     e.stopPropagation();
+    this.stopStory();                                          // the viewer has taken over
     const w = this._wheel, now = performance.now();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     if (Math.abs(dy) >= 50) {                                  // a mouse wheel notch: one floor each
@@ -439,6 +502,12 @@ export class TowerView {
 
   _onKey(e) {
     if (!this._usable(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+    const onButton = (e.key === ' ' || e.key === 'Enter') && e.target.matches?.('button');    // the focused button acts on it itself
+    if (this.story && !QUIET_KEYS.includes(e.key) && !onButton) {           // any key hands control to the viewer
+      const riding = !this.story.done;
+      this.stopStory();
+      if (riding && e.key === ' ') { e.preventDefault(); return; }      // Space was Pause
+    }
     switch (e.key) {
       case 'ArrowUp': this.stepFloor(1); break;
       case 'ArrowDown': this.stepFloor(-1); break;
@@ -451,7 +520,6 @@ export class TowerView {
       case ']': this.setHead(this.scene.head + 1); break;
       case '[': this.setHead(this.scene.head - 1); break;
       case 'c': case 'C': this.stopStory(); this.setCompare(!this.compare); break;
-      case 's': case 'S': if (this.story) this.stopStory(); else this.startStory(); break;
       case 'Delete': case 'Backspace': if (!this.arcSel) return; this.removeHead(); break;
       default: return;
     }
@@ -520,12 +588,7 @@ export class TowerView {
       this.floorTarget = Math.min(tr.L, this.floorTarget + dt * this.playRate);
       if (this.floorTarget >= tr.L) this.playing = false;
     }
-    if (this.story && !rig.travel) {
-      this.story.wait -= dt;
-      if (this.story.wait <= 0) {
-        if (this.story.i + 1 < tr.story.length) this._storyStep(this.story.i + 1); else this.stopStory();
-      }
-    }
+    if (this.story) this._storyFrame(dt);
     const k = 1 - Math.exp(-dt * 9);
     const ease = (from, to) => (Math.abs(to - from) < 1e-3 ? to : from + (to - from) * k);
     sc.floor = ease(sc.floor, this.floorTarget);
@@ -559,7 +622,7 @@ export class TowerView {
     const key = `${whole}|${sc.selected}|${sc.head}|${this.drawerOpen}|${sc.towers.join()}`;
     if (key !== this._drawerKey) { this._drawerKey = key; this._drawer(); }
     const play = this.el.querySelector('#tw-play');
-    if (play) { const label = this.playing ? 'Pause' : 'Play'; if (play.textContent !== label) play.textContent = label; }
+    if (play) { const label = this.riding ? 'Pause' : 'Play'; if (play.textContent !== label) play.textContent = label; }
   }
 
   // --------------------------------------------------------------------- UI
@@ -583,8 +646,7 @@ export class TowerView {
         <button id="tw-down" title="Down one floor (↓ or scroll)" aria-label="Down one floor">▼</button>
         <span class="title" id="tw-floor"></span>
         <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
-        <button id="tw-play" class="primary" title="Ride from the bottom floor to the top (Space)">Play</button>
-        <button id="tw-story" class="${this.story ? 'active' : ''}" ${tr.story.length ? '' : 'disabled'} title="A guided reading of this example in ${tr.story.length || 'a few'} short steps (S). Every caption is checked against the model.">${this.story ? 'Stop story' : 'Story'}</button>
+        <button id="tw-play" class="primary" title="${tr.story.length ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.` : 'Ride from the bottom floor to the top (Space)'}">Play</button>
         <button id="tw-whole" title="Show the whole tower (O)">Whole tower</button>
         <select id="tw-head" aria-label="Attention heads" title="Which of the ${tr.H} attention heads the arcs show ([ and ] step through them)">
           <option value="-1">Average of ${tr.H} heads</option>
@@ -609,7 +671,6 @@ export class TowerView {
     $('#tw-up').addEventListener('click', () => this.stepFloor(1));
     $('#tw-play').addEventListener('click', () => this.play());
     $('#tw-whole').addEventListener('click', () => this.overview());
-    $('#tw-story').addEventListener('click', () => (this.story ? this.stopStory() : this.startStory()));
     $('#tw-cut')?.addEventListener('change', (e) => {
       const r = recorded[Number(e.target.value)];
       if (e.target.value === '') this.lab.resetIntervention(); else if (r) this.removeHead(r.layer, r.head, 0);    // recordings are of the first sentence

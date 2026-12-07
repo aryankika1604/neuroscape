@@ -111,3 +111,16 @@ Every number below comes from running the real model; none is made up.
 - Start **one** server, not two. `python3 tools/serve.py` shows the recorded examples. `cd pipeline && uv run python llm_server.py` does the same and also runs the model. Both now refuse to start if the port is already taken.
 - Open `http://127.0.0.1:8000`.
 - If the page looks half broken after the files changed, press Cmd + Shift + R once. Browsers keep old files for a while; both servers now tell the browser to check for new ones.
+
+## Second round, step 1: the first look
+
+- The page now opens on the "capital" example: "The capital of Japan is". One line above the tower asks "What word comes next?".
+- If you touch nothing, the ride starts by itself. It begins on floor 0, stops for a moment on floor 17, and ends on floor 24. That takes about five seconds.
+- Floor 24 is not a number we chose. It is the first floor from which the model's top guess is "Tokyo" and stays "Tokyo" all the way up. The code works it out from the recorded run and checks it.
+- A short caption appears when its floor is reached. There are three on the way: the sentence climbs 28 layers, from floor 17 the model expects a blank, at floor 24 Tokyo becomes the top guess.
+- Every caption is still checked against the model when the example files are built. If one were not true, the build would stop.
+- Any click, any key or a scroll stops the ride at once and you are in control. It never starts again by itself.
+- Play and Story are now one button. Play runs the same ride, slower, with every caption up to the top floor. Space does the same. The S key is gone.
+- A link that names something (an example, a floor, compare) opens exactly that and does not autoplay.
+- The glide between floors is only animation. No number is ever blended between two floors.
+- To see it: open the page and wait. To see it again: reload, or press Play.

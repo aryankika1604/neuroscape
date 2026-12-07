@@ -25,8 +25,9 @@ const ev = (fn, ...a) => page.evaluate(fn, ...a);
 const results = {};
 const check = (name, ok, detail = '') => { results[name] = ok ? 'PASS' : `FAIL ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`; };
 
-await page.goto(`${BASE}/index.html?nointro=1`, { waitUntil: 'load' });
-await sleep(2000);
+await page.goto(`${BASE}/index.html?nointro=1&trace=bank`, { waitUntil: 'load' });     // a plain visit plays "capital" by itself (see e2e_first.mjs)
+await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'bank', { timeout: 20000 });
+await sleep(1500);
 
 // ---- enter through the real button
 await page.click('[data-mode=llm]');
