@@ -127,6 +127,24 @@ export class Trace {
     return out;
   }
 
+  /**
+   * A number that identifies the top guess at a layer for token i. Two floors have the same
+   * top guess exactly when these numbers are equal (comparing the text could be fooled by
+   * two different tokens that are written the same).
+   */
+  topGuessId(layer, i) {
+    return this.arrays.lensId[(layer * this.N + i) * this.K];
+  }
+
+  /** Floors (2 and up) on which the top guess for token i differs from the floor below. */
+  guessChanges(i) {
+    const floors = [];
+    for (let layer = 2; layer <= this.L; layer++) {
+      if (this.topGuessId(layer, i) !== this.topGuessId(layer - 1, i)) floors.push(layer);
+    }
+    return floors;
+  }
+
   /** Logit-lens probability, at this layer, of the token that really comes next (null for a last token). */
   nextProb(layer, i) {
     return this.tokens[i].last ? null : this.arrays.nextP[layer * this.N + i];

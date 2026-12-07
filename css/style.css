@@ -235,8 +235,6 @@ body.present #question { top: 22px; }
 #context .row.tower .title { min-width: 104px; text-align: center; font-variant-numeric: tabular-nums; }
 #context select { max-width: 250px; }
 @media (max-width: 900px) { #ruler { left: 4px; } #ruler button { width: 26px; } #context .row.tower { flex-wrap: wrap; } }
-#labels div.twr-guess { font: 600 16px ui-monospace, "SF Mono", Menlo, monospace; padding: 0; margin: -0.6em 0 0; transform-origin: 0 50%; color: var(--purple); }
-#labels div.twr-guess.out { color: #fff; background: rgba(120, 229, 215, .2); border: 1.5px solid var(--cyan); border-radius: 6px; padding: 1px 7px; margin-top: -0.75em; }
 #twlegend { position: fixed; left: 62px; bottom: 88px; width: 398px; display: flex; flex-direction: column; gap: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 11.5px; color: var(--muted); backdrop-filter: blur(10px); z-index: 4; }
 #twlegend .row { display: flex; align-items: center; gap: 9px; line-height: 1.25; cursor: help; }
 #twlegend .row.dim { color: #7f8ea8; font-size: 11.5px; }
@@ -246,9 +244,31 @@ body.present #question { top: 22px; }
 #twlegend .sw.bridge { height: 6px; background: #dbe6ff; border-radius: 3px; }
 #twlegend .sw.ghost { height: 10px; background: #24524e; }
 #twlegend .sw.guess { height: auto; font: 600 12px ui-monospace, monospace; color: var(--purple); text-align: center; }
-#labels div.twr-guess.was { color: #8e9ab3; font-weight: 500; }
 #context .row.tower.note { color: var(--muted); font-size: 12.5px; }
 #context .row.tower.note b { color: var(--text); font-weight: 600; }
 #panel .note { color: #7f8ea8; font-size: 11.5px; margin: 3px 0 2px 6px; }
 @media (max-width: 900px) { #twlegend { display: none; } }
 #context:has(.row.tower) { width: auto; max-width: calc(100vw - 32px); }
+
+/* The answer card at the end of the sentence (tower). */
+#cards { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+.answer-card { position: absolute; left: 0; top: 0; width: 232px; padding: 11px 14px 12px; background: rgba(17, 26, 43, .93); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, .45); }
+.answer-card.final { border-color: var(--cyan); }
+.answer-head { font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.answer-card.final .answer-head { color: var(--cyan); }
+.answer-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 5px; }
+.answer-top .answer-word { font-size: 27px; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
+.answer-top.long .answer-word { font-size: 19px; }
+.answer-top .answer-share { font: 600 21px ui-monospace, "SF Mono", Menlo, monospace; color: #fff; }
+.answer-none { font-size: 22px; font-weight: 600; color: var(--muted); margin-top: 5px; }
+.answer-runner { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 13.5px; color: #b8c4da; }
+.answer-runner .answer-share { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.answer-bar { height: 7px; margin-top: 4px; border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.answer-bar i { display: block; height: 100%; border-radius: 4px; background: var(--cyan); }
+.answer-runner + .answer-bar { height: 4px; }
+.answer-runner + .answer-bar i { background: #7f93b5; }
+.answer-before { margin-top: 9px; font-size: 13px; color: #ffcf9a; }
+.answer-note { margin-top: 9px; font-size: 11.5px; color: #8493ad; }
+#ruler button.turn::after { content: ""; position: absolute; right: -7px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: #fff; opacity: .85; }
+#ruler button { position: relative; }
+

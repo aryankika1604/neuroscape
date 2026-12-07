@@ -30,6 +30,35 @@ const screenOf = (i, l) => ev((i, l) => {
   const v = neuroscape.lab.tower.scene.position(i, l).project(neuroscape.camera);
   return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
 }, i, l);
+// The answer cards as the viewer reads them: one entry per card that is on screen.
+const readCards = () => ev(() => {
+  const cards = [];
+  for (const element of document.querySelectorAll('#cards .answer-card')) {
+    if (element.style.display === 'none') continue;
+    const box = element.getBoundingClientRect();
+    const rows = [];
+    for (const row of element.querySelectorAll('.answer-top, .answer-runner')) {
+      const bar = row.nextElementSibling.firstElementChild;
+      rows.push({ word: row.querySelector('.answer-word').textContent, share: row.querySelector('.answer-share').textContent, bar: parseFloat(bar.style.width) });
+    }
+    cards.push({
+      heading: element.querySelector('.answer-head').textContent,
+      final: element.classList.contains('final'),
+      none: element.querySelector('.answer-none')?.textContent ?? null,
+      rows,
+      note: element.querySelector('.answer-note')?.textContent ?? '',
+      before: element.querySelector('.answer-before')?.textContent ?? '',
+      left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+    });
+  }
+  return cards;
+});
+// go to a floor without the glide and read the cards there
+const cardsAt = async (floor) => {
+  await ev((f) => neuroscape.lab.tower.setFloor(f, { animate: false }), floor);
+  await sleep(350);
+  return readCards();
+};
 // screen position of the middle of the word tile of token `i` (tiles are drawn close up, on the floor in focus)
 const tileAt = (i) => ev((i) => {
   const v = neuroscape.lab.tower.scene.tiles.centreOf(i, neuroscape.camera.position.clone()).project(neuroscape.camera);
@@ -58,8 +87,8 @@ const open = await ev(() => {
 });
 check('the page opens on the LLM Lab; "Concept map" is the second tab', open.tab === 'LLM Lab' && open.tabs === 'LLM Lab,Concept map' && open.lab && !open.universe, open);
 check('no side panels and no paragraphs in the main view; map tools are hidden', !open.side && !open.lens && !open.panel && !open.search && !open.tools && !open.chip && !open.upload && !open.hint && open.paragraphs === 0, open);
-check('one short line per legend row, explanations in tooltips', open.legendRows.length >= 4 && open.legendRows.every((r) => r.length <= 62) && open.tips, open.legendRows);
-check('the three cautions stay on screen, one short line each', open.legendRows.some((r) => r.includes('rough low down')) && open.legendRows.some((r) => r.includes('Gliding between floors is animation only')) && open.legendRows.some((r) => r.includes('no attention yet') || r.includes('not why')), open.legendRows);
+check('one short line per legend row, explanations in tooltips', open.legendRows.length >= 3 && open.legendRows.every((r) => r.length <= 62) && open.tips, open.legendRows);
+check('the cautions about gliding and about attention stay on screen, one short line each (the caution about guesses is on the answer card)', open.legendRows.some((r) => r.includes('Gliding between floors is animation only')) && open.legendRows.some((r) => r.includes('no attention yet') || r.includes('not why')), open.legendRows);
 
 // ------------------------------------------------------------ structure
 const st = await ev(() => {
@@ -116,8 +145,8 @@ check('picking from the overview returns the right (token, layer)', hov && hov.t
 const tiles = await ev(() => { const sc = neuroscape.lab.tower.scene, tr = neuroscape.lab.trace;
   return { on: sc.tilesOn, tiles: sc.tiles.group.visible, spheres: sc.spheres.visible, columns: sc.columns.mesh.visible, count: sc.tiles.mesh.count, T: tr.sentence(0).tokens.length,
     text: sc.tiles.words.map((w) => w.text).join(' '), y: sc.tiles.group.position.y, label: document.getElementById('scene').getAttribute('aria-label'),
-    focus: sc.floorMaterial.uniforms.uFocus.value, slab: sc.slab, guesses: neuroscape.lab.tower.guesses.filter((g) => !g.hide).map((g) => g.layer).join() }; });
-check('close up, only the current floor is drawn in full: the other floors are faint outlines, without guesses', tiles.focus > 0.95 && tiles.slab === 0 && tiles.guesses === '20', tiles);
+    focus: sc.floorMaterial.uniforms.uFocus.value, slab: sc.slab, oldLabels: document.querySelectorAll('#labels .twr-guess').length }; });
+check('close up, only the current floor is drawn in full: the other floors are faint outlines, and no floor has a guess label', tiles.focus > 0.95 && tiles.slab === 0 && tiles.oldLabels === 0, tiles);
 check('close up: one word tile per token on the floor in focus, and no spheres', tiles.on && tiles.tiles && !tiles.spheres && !tiles.columns && tiles.count === tiles.T && tiles.text === 'The fish erman sat on the river bank' && Math.abs(tiles.y - 20 * 7) < 0.05 && tiles.label.endsWith('The fisherman sat on the river bank'), tiles);
 const near = await tileAt(5);
 await page.mouse.move(near.x, near.y); await sleep(250);
@@ -254,24 +283,47 @@ await page.focus('#scene'); await page.keyboard.press('['); await sleep(150);
 check('[ and ] step through the heads', await ev(() => neuroscape.lab.tower.scene.head === 9 && document.getElementById('tw-head').value === '9'));
 await page.screenshot({ path: `${shots}e2e-tower-attention.png` });
 
-// the guess beside every floor
+// the answer card at the end of the sentence
 await ev(() => neuroscape.lab.loadExample('capital')); await sleep(900);
-const guess = await ev(() => {
-  const t = neuroscape.lab.tower, tr = t.trace, g = t.guesses, last = tr.lastOf(0);
-  let opErr = 0, textErr = 0;
-  for (const e of g) {
-    const top = tr.lens(e.layer, last)[0];
-    if (e.layer < tr.L) opErr = Math.max(opErr, Math.abs(e.opacity - (0.22 + 0.78 * top.p)));
-    if (!e.text.endsWith(` ${Math.round(top.p * 100)}%`)) textErr++;
+// what the card should say on every floor, straight from the trace
+const cardTruth = await ev(() => {
+  const tr = neuroscape.lab.trace, last = tr.lastOf(0);
+  const floors = [];
+  for (let layer = 0; layer <= tr.L; layer++) {
+    floors.push(tr.lens(layer, last).slice(0, 3).map((c) => ({ text: c.text, percent: `${Math.round(c.p * 100)}%`, p: c.p })));
   }
-  const low = g.filter((e) => e.p < 0.3 && e.layer < tr.L), high = g.filter((e) => e.p > 0.8 && e.layer < tr.L);
-  const out = [...document.querySelectorAll('#labels div.twr-guess.out')].filter((e) => e.style.display !== 'none');
-  return { n: g.length, opErr, textErr, top: g[g.length - 1].text, topCls: g[g.length - 1].cls, topOpacity: g[g.length - 1].opacity, f19: g[19].text,
-    faint: Math.max(...low.map((e) => e.opacity)), strong: Math.min(...high.map((e) => e.opacity)), dom: out.map((e) => e.textContent),
-    shown: [...document.querySelectorAll('#labels div.twr-guess')].filter((e) => e.style.display !== 'none').length };
+  const changes = [];
+  for (let layer = 2; layer <= tr.L; layer++) {
+    if (floors[layer][0].text !== floors[layer - 1][0].text) changes.push(layer);
+  }
+  return { floors, changes };
 });
-check('a next-word guess with its probability beside every floor; faint when unsure', guess.n === 29 && guess.opErr < 1e-9 && guess.textErr === 0 && guess.faint < 0.46 && guess.strong > 0.84 && guess.f19.startsWith('____'), guess);
-check('the top floor shows the real output, set apart: Tokyo 47%', guess.top === 'Tokyo 47%' && guess.topCls === 'twr-guess out' && guess.topOpacity === 1 && guess.dom.join() === 'Tokyo 47%', guess);
+const card24 = (await cardsAt(24))[0];
+const lastTile = await ev(() => { const sc = neuroscape.lab.tower.scene, cam = neuroscape.camera;
+  const v = sc.tiles.centreOf(4, cam.position.clone()).project(cam);
+  return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, dockTop: innerHeight - document.getElementById('dock').offsetHeight }; });
+check('one card at the end of the sentence, level with the words: top guess, probability, two runner-ups', card24.heading === 'Guess on this floor' && !card24.final && card24.rows.length === 3
+  && card24.rows[0].word === 'Tokyo' && card24.rows[0].share === '70%' && card24.left > lastTile.x && card24.left < lastTile.x + 140 && card24.top < lastTile.y && card24.bottom > lastTile.y && card24.bottom < lastTile.dockTop, { card24, lastTile });
+let barError = 0;
+for (let n = 0; n < card24.rows.length; n++) {
+  barError = Math.max(barError, Math.abs(card24.rows[n].bar - cardTruth.floors[24][n].p * 100));
+  if (card24.rows[n].share !== cardTruth.floors[24][n].percent) barError = 99;
+}
+check('every bar on the card is the exact probability on one 0-100% scale', barError < 0.06, { barError, rows: card24.rows });
+check('below the top floor the card says it is not the real answer', card24.note === 'Only the top floor is the model’s real answer', card24.note);
+const card0 = (await cardsAt(0))[0];
+check('floor 0: "No guess yet"', card0.none === 'No guess yet' && card0.rows.length === 0 && card0.note === 'Floor 0 is the sentence as it was typed', card0);
+const card19 = (await cardsAt(19))[0];
+const card12 = (await cardsAt(12))[0];
+check('a blank guess is written "____ (a blank)" and a bare space "(a space)", with their real probabilities', /^_+ \(a blank\)$/.test(card19.rows[0].word) && card19.rows[0].share === cardTruth.floors[19][0].percent
+  && cardTruth.floors[12][0].text.trim() === '' && card12.rows[0].word === '(a space)' && card12.rows[0].share === cardTruth.floors[12][0].percent, { card19: card19.rows, card12: card12.rows });
+const card28 = (await cardsAt(28))[0];
+check('the top floor is the real answer, set apart: Tokyo 47%', card28.heading === 'The model’s answer' && card28.final && card28.rows[0].word === 'Tokyo' && card28.rows[0].share === '47%' && card28.note === '', card28);
+const rulerMarks = await ev(() => [...document.querySelectorAll('#ruler button.turn')].map((b) => +b.dataset.f).sort((x, y) => x - y));
+check('the floor ruler marks where the top guess changes (the last mark is the answer floor)', rulerMarks.join() === cardTruth.changes.join() && rulerMarks[rulerMarks.length - 1] === 24, { rulerMarks, changes: cardTruth.changes });
+await ev(() => neuroscape.lab.tower.overview()); await sleep(1700);
+const cardWhole = await readCards();
+check('whole tower: still one card, kept clear of the controls', cardWhole.length === 1 && cardWhole[0].bottom < lastTile.dockTop && cardWhole[0].top > 50, cardWhole);
 await page.screenshot({ path: `${shots}e2e-tower-guesses.png` });
 
 // the drawer
@@ -328,10 +380,10 @@ const cmp = await ev(() => {
     river: [rc[0], rc[lowest], rc[L]].map((x) => +x.toFixed(2)), lowest, money: +Math.min(...money.map((e) => e.cos)).toFixed(2),
     legend: document.getElementById('twlegend').textContent.includes('Bridge = same word in two sentences'),
     words: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none' && !e.classList.contains('here')).length,
-    guesses: t.guesses.length, outs: [...document.querySelectorAll('#labels div.twr-guess.out')].filter((e) => e.style.display !== 'none').length };
+    cards: document.querySelectorAll('#cards .answer-card').length };
 });
 check('compare: every sentence gets its own tower, side by side, never sharing space', cmp.compare && cmp.towers.join() === '0,1,2' && cmp.distinctZ === 3 && cmp.mixed === 0 && cmp.gapOk && cmp.spheres === cmp.N * 29 && cmp.floors === 87 && cmp.onScreen, cmp);
-check('each tower has its own sentence and its own guesses', cmp.words === cmp.N && cmp.guesses === 87 && cmp.outs === 3, cmp);
+check('each tower has its own sentence and its own answer card', cmp.words === cmp.N && cmp.cards === 3, cmp);
 check('bridges join the same word on every floor; thickness and brightness = cosine in 1,024-d', cmp.pairs === 3 && cmp.ids.join() === ' bank' && cmp.cosErr < 1e-9 && cmp.radErr < 1e-4 && cmp.legend, cmp);
 check('bank: the river bridge thins (lowest at floor 9) and partly recovers; the money bridge stays thick', cmp.river[0] > 0.999 && cmp.lowest === 9 && cmp.river[1] < 0.56 && cmp.river[2] > cmp.river[1] + 0.2 && cmp.river[2] < 0.9 && cmp.money >= 0.87, cmp);
 await page.screenshot({ path: `${shots}e2e-tower-compare.png` });
@@ -343,8 +395,8 @@ await ev(() => neuroscape.lab.tower.setFloor(9)); await sleep(2400);
 const slab = await ev(() => { const t = neuroscape.lab.tower, sc = t.scene, k = sc.space.kind;
   let drawn = new Set(), flagged = 0; for (let n = 0; n < sc.space.count; n++) { if (k[n] === 0) drawn.add(sc.pickLayer[n]); else flagged++; }
   return { slab: sc.slab, half: sc.cut.value.y / 7, centre: sc.cut.value.x / 7, drawn: [...drawn].sort((a, b) => a - b), flagged, dim: sc.tokenMaterial.uniforms.uDim.value,
-    guesses: t.guesses.filter((g) => !g.hide).map((g) => g.layer).sort((a, b) => a - b).join() }; });
-check('close up with several towers, only floor 9 has its bridges and guesses; nothing is dimmed and no sphere can be picked', slab.slab === 0 && Math.abs(slab.half - 0.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '' && slab.dim === 1 && slab.guesses === '9,9,9', slab);
+    cards: document.querySelectorAll('#cards .answer-card').length }; });
+check('close up with several towers, only floor 9 has its bridges, and each sentence has one card; nothing is dimmed and no sphere can be picked', slab.slab === 0 && Math.abs(slab.half - 0.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '' && slab.dim === 1 && slab.cards === 3, slab);
 const twin = await tileAt(14);                 // "bank" of the second sentence
 await page.mouse.click(twin.x, twin.y); await sleep(500);
 check('a token in another tower can be clicked', await ev(() => neuroscape.lab.tower.scene.selected === 14 && document.querySelector('#panel h2').textContent === 'bank' && document.querySelector('#panel .cat').textContent.includes('sentence 2')));
@@ -440,15 +492,15 @@ const cut = await ev(() => {
   const pct = (p) => `${Math.round(p * 100)}%`;
   return { iv, ghost: sc.ghost, towers: sc.towers, spheres: sc.spheres.count, expectSpheres: T * (L + 1) + T * (L + 1 - iv.layer), picks: sc.space.count, floors: sc.floors.count,
     ghostZ: sc.towerZ[1] - sc.towerZ[0], dim: ghost[1] / solid[1], bridges: sc.bridgeList.length, expectBridges: T * (L + 1 - iv.layer), cosErr, below, same, moved,
-    note, expectNote: `${pct(rec.before.p)} →`, top: t.guesses[L].text, topIs: tr.lens(L, tr.lastOf(0))[0].p, was: t.was.length, wasBelow: t.was.filter((w) => w.layer < iv.layer).length,
-    wasTop: t.was.find((w) => w.layer === L)?.text, compareOff: document.getElementById('tw-compare').disabled, story: tr.story.length === 0,
+    note, expectNote: `${pct(rec.before.p)} →`, top: t._cardContent(0, L).guesses[0], beforeTop: t._cardContent(0, L).before, beforeBelow: t._cardContent(0, iv.layer - 1).before,
+    cards: document.querySelectorAll('#cards .answer-card').length, compareOff: document.getElementById('tw-compare').disabled, story: tr.story.length === 0,
     legend: document.getElementById('twlegend').textContent.includes('Faint = before the head was removed'), floor: t.floor, base: !!lab.base, title: document.getElementById('tw-example').selectedOptions[0].textContent };
 });
 check('removing floor 2 head 5: the changed run is the tower, the untouched run a faint ghost behind it from floor 2 up', cut.iv.layer === 2 && cut.iv.head === 4 && cut.ghost.from === 2 && cut.towers.join() === '0,1'
   && cut.spheres === cut.expectSpheres && cut.picks === 10 * 29 && cut.floors === 29 && cut.ghostZ < -5 && Math.abs(cut.dim - 0.3) < 0.01 && cut.base && cut.floor >= 2, cut);
 check('bridges join each word to its ghost: full where nothing changed, thinner above the removed head', cut.bridges === cut.expectBridges && cut.cosErr < 1e-9 && cut.below === 0 && cut.same > 0.9999 && cut.moved < 0.99, cut);
-check('one line gives the answer before and after: green 75% -> not green', cut.note.startsWith('Floor 2 · head 5 removed: green 75% →') && cut.note.includes('green now 0%') && cut.note.endsWith('Reset') && cut.top !== 'green 75%' && cut.wasTop === 'was green 75%', cut);
-check('the original guesses are shown as "was ..." only from the removed floor up, where they differ', cut.was > 3 && cut.wasBelow === 0 && cut.legend && cut.compareOff && cut.story, cut);
+check('one line gives the answer before and after: green 75% -> not green', cut.note.startsWith('Floor 2 · head 5 removed: green 75% →') && cut.note.includes('green now 0%') && cut.note.endsWith('Reset') && cut.top.word !== 'green' && cut.beforeTop === 'Before the head was removed: green 75%', cut);
+check('one card for the changed run; it names the original guess only from the removed floor up, where they differ', cut.cards === 1 && cut.beforeBelow === '' && cut.legend && cut.compareOff && cut.story, cut);
 await page.screenshot({ path: `${shots}e2e-tower-removed.png` });
 // a trace without a story (a removed head, or your own text): Play is a steady ride to the top
 await ev(() => neuroscape.lab.tower.setFloor(0, { animate: false })); await sleep(500);
@@ -459,7 +511,7 @@ await ev(() => { neuroscape.lab.tower.playRate = 14; }); await sleep(3000);
 const top = await ev(() => ({ playing: neuroscape.lab.tower.playing, floor: neuroscape.lab.tower.floor, now: document.querySelector('#ruler .now')?.dataset.f }));
 check('the ride ends on the top floor', !top.playing && top.floor === 28 && top.now === '28', top);
 await page.click('#tw-reset'); await sleep(1500);
-check('Reset returns to the untouched model on the same floor', await ev(() => { const lab = neuroscape.lab; return !lab.trace.intervention && !lab.base && lab.tower.scene.towers.join() === '0' && !lab.tower.scene.ghost && lab.tower.floor >= 2 && lab.tower.guesses[28].text === 'green 75%' && !document.querySelector('#context .row.note'); }));
+check('Reset returns to the untouched model on the same floor', await ev(() => { const lab = neuroscape.lab; return !lab.trace.intervention && !lab.base && lab.tower.scene.towers.join() === '0' && !lab.tower.scene.ghost && lab.tower.floor >= 2 && lab.tower._cardContent(0, 28).guesses[0].word === 'green' && Math.round(lab.tower._cardContent(0, 28).guesses[0].share * 100) === 75 && lab.tower._cardContent(0, 28).before === '' && !document.querySelector('#context .row.note'); }));
 
 // click an arc, then Delete. The arc is an average of 16 heads, so the head that carries most of it is picked.
 await ev(() => neuroscape.lab.tower.setFloor(4, { animate: false })); await sleep(900);
@@ -523,8 +575,8 @@ await page.waitForFunction(() => neuroscape.lab.trace.meta.title === 'Your text'
 await sleep(1500);
 const own = await ev(() => { const t = neuroscape.lab.tower, tr = t.trace;
   return { kind: neuroscape.lab.kind, sentences: tr.meta.sentences.length, spheres: t.scene.spheres.count, T: tr.sentence(0).tokens.length, story: tr.story.length === 0, compare: document.getElementById('tw-compare').disabled,
-    option: document.getElementById('tw-example').selectedOptions[0].textContent, scale: tr.turnScale, guesses: t.guesses.length }; });
-check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 20 && own.guesses === 29, own);
+    option: document.getElementById('tw-example').selectedOptions[0].textContent, scale: tr.turnScale, cards: document.querySelectorAll('#cards .answer-card').length }; });
+check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 20 && own.cards === 1, own);
 check('a typed sentence has no story (nothing was checked for it) but can be compared', own.story && !own.compare, own);
 await page.keyboard.press('Escape'); await sleep(200);
 check('Esc closes the text row', await ev(() => !document.getElementById('tw-text')));

@@ -136,6 +136,29 @@ def main():
     check(answer_floor(np.array([3, 5, 5, 2, 5, 5])) == 4 and answer_floor(np.array([7])) == 0 and answer_floor(np.array([1, 2, 3])) == 2,
           "a guess that appears, goes and comes back counts from where it stays")
 
+    print("what the answer card shows (tower: top guess, runner-ups, where the top guess changes)")
+    last_c = len(c["ids"]) - 1
+    card_p = arrays_c["lensP"][:, last_c, :3]                # the three probabilities the card can show, on every floor
+    falling = bool((card_p[:, 0] >= card_p[:, 1]).all() and (card_p[:, 1] >= card_p[:, 2]).all())
+    check(falling and bool((card_p.sum(axis=1) <= 1 + 1e-5).all()),
+          "on every floor the card's three probabilities are in falling order and add up to at most 100%")
+    # the top floor of the card against the model's own output, computed here without the lens
+    own_p = torch.softmax(torch.tensor(c["model_logits"][-1]).float(), dim=-1).numpy()
+    own_top = np.argsort(-own_p)[:3]
+    stored_top = [meta_c["vocab"][k] for k in arrays_c["lensId"][L, last_c, :3]]
+    check(stored_top == [llm.tok.decode([int(i)]) for i in own_top] and np.allclose(card_p[L], own_p[own_top], atol=2e-3),
+          f"on the top floor they are the model's own three most likely next words: {stored_top}")
+    # floors where the top guess is a different token than on the floor below (marked on the ruler)
+    run_tops = c["lens_id"][:, -1, 0]
+    file_tops = arrays_c["lensId"][:, last_c, 0]
+    from_run = [layer for layer in range(2, L + 1) if run_tops[layer] != run_tops[layer - 1]]
+    from_file = [layer for layer in range(2, L + 1) if file_tops[layer] != file_tops[layer - 1]]
+    check(from_run == from_file and meta_c["sentences"][0]["answer"]["floor"] == from_file[-1],
+          f"the top guess changes on floors {from_file}; the last change is the floor where the answer appears")
+    spaces = [layer for layer in range(1, L + 1) if meta_c["vocab"][file_tops[layer]].strip() == ""]
+    blanks = [layer for layer in range(1, L + 1) if set(meta_c["vocab"][file_tops[layer]].strip()) == {"_"}]
+    print(f"        top guess is only white space on floors {spaces} and only underscores on floors {blanks}: the card spells these out")
+
     print("switching one attention head off (tower: remove a head)")
     layer, head = 4, 10                                     # layer 4, head 11 as the viewer counts them
     text = "red blue green yellow red blue green yellow red blue"

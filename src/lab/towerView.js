@@ -1,6 +1,6 @@
 // Controller for the tower view of the LLM Lab: camera poses, floor travel, input,
-// the layer ruler, the sentence written along the bottom, the next-word guess beside
-// every floor, the legend, the token drawer, the story ride (which also plays by itself
+// the layer ruler, the sentence written along the bottom, the answer card at the end of
+// the sentence, the legend, the token drawer, the story ride (which also plays by itself
 // on a first visit), removing an attention head and the control strip.
 // The 3D objects themselves are in tower.js.
 
@@ -10,6 +10,8 @@ import { Picker } from '../interact/picker.js';
 import { toast } from '../ui/chrome.js';
 import { plainToken, showToken } from './trace.js';
 import { TowerScene, DY, DEPTH, TEXT, ARC_MIN } from './tower.js';
+import { TILE_HEIGHT } from './tiles.js';
+import { AnswerCards, guessWord, percent } from './card.js';
 import { SENTENCE_COLORS } from './tokenScene.js';
 
 const DEG = Math.PI / 180;
@@ -17,7 +19,9 @@ const LENS = 28;                  // field of view in the tower, degrees: a long
 // What the camera frames when it is parked at a floor, in world units around that floor.
 const FLOOR_VIEW_BELOW = 3;
 const FLOOR_VIEW_ABOVE = 9;
-const FLOOR_VIEW_RIGHT = 14;      // room beside the last word
+const FLOOR_VIEW_RIGHT = 14;      // room beside the last word, for the answer card
+const CARD_GAP = 1.6;             // world units between the last word and the answer card
+const CARD_GUESSES = 3;           // the top guess and up to two runner-ups
 // The story ride. A caption appears when its floor is reached and is held for a moment;
 // then the floor glides to the next step's floor. This is animation only: no value is
 // interpolated, and every caption is checked against the model in pipeline/build_llm.py.
@@ -46,13 +50,13 @@ export class TowerView {
     this.playing = false;
     this.playRate = 1.6;            // floors per second
     this.words = [];                // label entries: the sentence along the bottom
-    this.guesses = [];              // label entries: the next-word guess beside every floor
     this.drawerOpen = false;
     this.compare = false;           // one tower per sentence, side by side
     this.story = null;              // { i, t, last, hold, done } while the example's story is playing or its last caption is up
     this.textOpen = false;          // the "your text" row of the strip
     this.arcSel = null;             // { from, layer, head, w } the attention arc that was clicked
-    this.was = [];                  // label entries: the original guess, where an intervention changed it
+    this.cards = new AnswerCards(document.getElementById('cards'), this.app.camera, this.app.canvas);
+    this._cardKey = '';
     this._whole = -1;
     this._drawerKey = '';
 
@@ -97,7 +101,7 @@ export class TowerView {
     this.legend.hidden = true;
     this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
     this._question();
-    if (!on) { this.playing = false; this.stopStory(); return; }
+    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
   }
@@ -553,36 +557,83 @@ export class TowerView {
         this.words.push({ ...entry, pos: [tmp.x, -3.4, tmp.z + DEPTH / 2], base: 'twr-word', cls: 'twr-word' });
       });
     }
-    // Next to the last word of each sentence, on every floor: the model's top guess for the
-    // word that comes next if it were read out there. Faintness is the probability.
-    this.guesses = [];
-    this.was = [];
-    const guessText = (top) => `${shorten(plainToken(top.text))} ${Math.round(top.p * 100)}%`;
-    for (const k of sc.towers) {
-      if (k === ghost) continue;
-      const last = tr.lastOf(k);
-      for (let l = 0; l <= tr.L; l++) {
-        const top = tr.lens(l, last)[0];
-        sc.position(last, l, tmp);
-        const out = l === tr.L;
-        const at = [tmp.x + sc.tokW[last] / 2 + 0.9, tmp.y + 1.7, tmp.z];
-        this.guesses.push({
-          pos: at, size: 1.9, minPx: 7, maxPx: 17, text: guessText(top),
-          cls: out ? 'twr-guess out' : 'twr-guess',
-          opacity: out ? 1 : 0.22 + 0.78 * top.p,             // the real output is always fully visible
-          layer: l, sentence: k, p: top.p,
-        });
-        // after an intervention: what the untouched model guessed here, where that differs
-        if (ghost !== undefined && l >= sc.ghost.from) {
-          const before = tr.lens(l, tr.lastOf(ghost))[0];
-          if (guessText(before) !== guessText(top)) {
-            this.was.push({ pos: [at[0], at[1] + 2.3, at[2]], size: 1.6, minPx: 7, maxPx: 14, text: `was ${guessText(before)}`, cls: 'twr-guess was', opacity: 0.22 + 0.78 * before.p, layer: l });
-          }
-        }
-      }
-    }
     this.select(sc.selected);
-    this.app.labels.set('tags', [...this.words, ...this.guesses, ...this.was]);
+    this.app.labels.set('tags', this.words);
+    this._cardKey = '';
+  }
+
+  // ------------------------------------------------------------ answer card
+
+  /** The sentences that get an answer card: every one that is shown, except a ghost copy. */
+  _cardSentences() {
+    const ghost = this.scene.ghost?.sentence;
+    const sentences = [];
+    for (const k of this.scene.towers) {
+      if (k !== ghost) sentences.push(k);
+    }
+    return sentences;
+  }
+
+  /** What the card of one sentence says on a floor (see card.js for the format). */
+  _cardContent(sentence, layer) {
+    const trace = this.trace;
+    const content = { heading: 'Guess on this floor', final: false, guesses: [], note: 'Only the top floor is the model’s real answer', before: '' };
+    if (layer === 0) {
+      // Floor 0 is the typed words themselves; reading a guess off it only gives the last word back.
+      content.note = 'Floor 0 is the sentence as it was typed';
+      return content;
+    }
+    if (layer === trace.L) {
+      content.heading = 'The model’s answer';
+      content.final = true;
+      content.note = '';
+    }
+    const candidates = trace.lens(layer, trace.lastOf(sentence)).slice(0, CARD_GUESSES);
+    for (const candidate of candidates) {
+      const isRunnerUp = content.guesses.length > 0;
+      if (isRunnerUp && Math.round(candidate.p * 100) === 0) continue;       // a runner-up at 0% says nothing
+      content.guesses.push({ word: guessWord(candidate.text), share: candidate.p });
+    }
+    content.before = this._guessBefore(sentence, layer, content.guesses[0]);
+    return content;
+  }
+
+  /**
+   * After a head was removed: one line saying what the untouched model guessed on this
+   * floor, if that differs from the guess that is shown. Otherwise an empty string.
+   */
+  _guessBefore(sentence, layer, shownGuess) {
+    const ghost = this.scene.ghost;
+    if (!ghost || sentence !== 0 || layer < ghost.from) return '';
+    const original = this.trace.lens(layer, this.trace.lastOf(ghost.sentence))[0];
+    const line = `${guessWord(original.text)} ${percent(original.p)}`;
+    if (line === `${shownGuess.word} ${percent(shownGuess.share)}`) return '';
+    return `Before the head was removed: ${line}`;
+  }
+
+  /** Fill the cards for a floor. */
+  _fillCards(layer) {
+    const sentences = this._cardSentences();
+    this.cards.setCount(sentences.length);
+    for (let n = 0; n < sentences.length; n++) {
+      this.cards.setContent(n, this._cardContent(sentences[n], layer));
+    }
+  }
+
+  /** Keep every card at the end of its sentence, level with the words of the current floor. */
+  _placeCards() {
+    const scene = this.scene;
+    const sentences = this._cardSentences();
+    const free = this._free();
+    const area = { top: free.top, bottom: free.height - free.bottom };
+    for (let n = 0; n < sentences.length; n++) {
+      const lastToken = this.trace.lastOf(sentences[n]);
+      scene.position(lastToken, 0, tmp);
+      tmp.x += scene.tokW[lastToken] / 2 + CARD_GAP;
+      tmp.y = scene.floor * DY;
+      if (scene.tilesOn) tmp.y += TILE_HEIGHT / 2;             // level with the middle of the word tiles
+      this.cards.place(n, tmp, area);
+    }
   }
 
   // ------------------------------------------------------------------ frame
@@ -615,13 +666,14 @@ export class TowerView {
     const closeUp = this.pose === 'floor';
     sc.slab = closeUp ? 0 : Infinity;
     for (const w of this.words) w.hide = sc.tilesOn;           // close up the tiles carry the words
-    for (const g of this.guesses) g.hide = closeUp && Math.abs(g.layer - sc.floor) > 0.5;
-    for (const g of this.was) g.hide = closeUp && Math.abs(g.layer - sc.floor) > 0.5;
     // a clicked arc belongs to one floor, one token and one head
     if (this.arcSel && (this.arcSel.layer !== Math.round(sc.floor) || this.arcSel.head !== sc.head || !sc.arcList.some((a) => a.from === this.arcSel.from))) this._clearArc();
 
     const whole = Math.round(sc.floor);
     if (whole !== this._whole) { this._whole = whole; this._readouts(); this._legend(); }
+    const cardKey = `${whole}|${sc.towers.join()}`;
+    if (cardKey !== this._cardKey) { this._cardKey = cardKey; this._fillCards(whole); }
+    this._placeCards();
     const key = `${whole}|${sc.selected}|${sc.head}|${this.drawerOpen}|${sc.towers.join()}`;
     if (key !== this._drawerKey) { this._drawerKey = key; this._drawer(); }
     const play = this.el.querySelector('#tw-play');
@@ -696,13 +748,30 @@ export class TowerView {
     $('#tw-head').addEventListener('change', (e) => this.setHead(Number(e.target.value)));
 
     // the ruler: one mark per floor, the top floor at the top
-    let marks = '<span class="cap">floor</span>';
-    for (let l = tr.L; l >= 0; l--) marks += `<button data-f="${l}" title="Go to floor ${l}${l === 0 ? ' (the input)' : l === tr.L ? ' (the output)' : ''}">${l}</button>`;
-    this.ruler.innerHTML = marks;
+    this.ruler.innerHTML = this._rulerHtml();
     this.ruler.hidden = false;
     this._whole = -1;
     this._drawerKey = '';
     this._legend();
+  }
+
+  /** The ruler: one button per floor, the top floor first. A dot marks a floor where the top guess changes. */
+  _rulerHtml() {
+    const trace = this.trace;
+    const changes = trace.guessChanges(trace.lastOf(0));
+    let html = '<span class="cap">floor</span>';
+    for (let layer = trace.L; layer >= 0; layer--) {
+      let title = `Go to floor ${layer}`;
+      if (layer === 0) title += ' (the input)';
+      if (layer === trace.L) title += ' (the output)';
+      let cls = '';
+      if (changes.includes(layer)) {
+        cls = ' class="turn"';
+        title += ' · the top guess changes here';
+      }
+      html += `<button data-f="${layer}"${cls} title="${title}">${layer}</button>`;
+    }
+    return html;
   }
 
   _headName() { return this.scene.head < 0 ? `average of ${this.trace.H} heads` : `head ${this.scene.head + 1}`; }
@@ -721,7 +790,6 @@ export class TowerView {
     this.legend.innerHTML = `
       <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two. The scale runs from 0° (unchanged) to ${scaleTop}°, the largest turn on floors 2 and up in this example. Floor 1 turns more than that (${c.floor1Deg[0]}–${c.floor1Deg[1]}°) and is drawn at full."><span class="sw glow"></span><span>Bright, lifted, thick = word changed · 0°–${scaleTop}°</span></div>
       <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn, and shares under 6% are drawn at one thin width so that they stay visible. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
-      <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure · rough low down</span></div>
       ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
       ${tr.intervention ? '<div class="row" title="One attention head has been switched off at one floor and the model run again from there. The bright tower is the changed run. Behind it, from that floor up, stands a faint copy of the untouched run. A bridge joins each word to its copy: thick means the removal barely changed that state, thin means it changed it a lot (cosine similarity in 1,024 dimensions)."><span class="sw ghost"></span><span>Faint = before the head was removed · bridge = still alike</span></div>' : ''}
       ${first}
@@ -783,10 +851,4 @@ export class TowerView {
     if (n) n.textContent = `Floor ${whole} of ${tr.L}`;
     this.ruler.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('now', Number(b.dataset.f) === whole));
   }
-}
-
-/** Guesses can be long tokens (for example <|endoftext|>): keep the label short. */
-function shorten(text, max = 12) {
-  const chars = [...text];
-  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
 }

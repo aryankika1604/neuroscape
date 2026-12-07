@@ -24,6 +24,7 @@
 <body class="lab">
   <canvas id="scene" tabindex="0" aria-label="3D scene"></canvas>
   <div id="labels" aria-hidden="true"></div>
+  <div id="cards" aria-live="polite"></div>
   <div id="vignette" aria-hidden="true"></div>
 
   <header id="topbar">
@@ -102,7 +103,7 @@
         <li><b>Bright, lifted word tiles</b> (close up) and <b>glow and line thickness</b> (whole tower): how much that word changed since the floor below.</li>
         <li>That brightness and lift use one scale, set by the biggest change on floors 2 to 28. Floor 1 changes more than that, so it is drawn at full.</li>
         <li><b>Arcs</b>: which earlier words the selected word looks at on this floor. Thicker means a bigger share of its attention. It is the average of 16 attention heads unless you pick one.</li>
-        <li><b>Labels</b>: the model’s best guess for the next word on each floor. Faint means unsure. The boxed one at the top is its real answer.</li>
+        <li><b>The card</b> at the end of the sentence: the model’s best guess for the next word if it were read out on this floor, with up to two runner-ups. Only the top floor is its real answer. A small mark on the floor ruler shows where the top guess changes.</li>
         <li><b>Bridges</b> (Compare): the same word in two sentences. Thick means the model treats them alike on that floor.</li>
         <li><b>Remove a head</b>: the model is run again with one attention head switched off. The bright tower is the new run; the faint one behind it is the old run. One line gives the answer before and after.</li>
       </ul>

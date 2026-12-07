@@ -71,14 +71,22 @@ const onScreen = await ev(() => {
     inView.push(x > 0 && x < innerWidth && y > 60 && y < innerHeight - document.getElementById('dock').offsetHeight);
     picked.push(t.pick(x, y)?.token);
   }
-  const guess = [...document.querySelectorAll('#labels div.twr-guess')].filter(vis).map((e) => ({ text: e.textContent, y: e.getBoundingClientRect().y }));
-  return { words: sc.tiles.words.map((w) => w.text).join(' '), tilesShown: sc.tiles.group.visible, picked, inView, want: tr.sentence(0).tokens.map((_, p) => p), guess,
+  // the answer card: its words, and whether all of it is on screen above the controls
+  const cardElement = document.querySelector('#cards .answer-card');
+  const cardBox = cardElement.getBoundingClientRect();
+  const card = {
+    shown: vis(cardElement),
+    word: cardElement.querySelector('.answer-top .answer-word')?.textContent,
+    share: cardElement.querySelector('.answer-top .answer-share')?.textContent,
+    inView: cardBox.left > 0 && cardBox.right < innerWidth && cardBox.top > 60 && cardBox.bottom < innerHeight - document.getElementById('dock').offsetHeight,
+  };
+  return { card, words: sc.tiles.words.map((w) => w.text).join(' '), tilesShown: sc.tiles.group.visible, picked, inView, want: tr.sentence(0).tokens.map((_, p) => p),
     label: document.getElementById('scene').getAttribute('aria-label') };
 });
 check('with no interaction the ride reaches the floor where the answer appears within 10 seconds of the page load', arrived.ms < 10000 && arrived.floor === truth.floor && arrived.story?.done && !arrived.riding, { ms: arrived.ms, arrived });
 check('it stops there with that floor’s caption; the last caption has no "take over" hint', arrived.caption === 'Tokyo becomes the top guess at floor 24 and stays.' && arrived.hint === null && arrived.now === String(truth.floor) && arrived.play === 'Play' && arrived.question === 'What word comes next?', arrived);
 check('the sentence is on screen as word tiles, each one where the pointer finds it', onScreen.words === 'The capital of Japan is' && onScreen.tilesShown && onScreen.inView.every(Boolean) && onScreen.picked.join() === onScreen.want.join() && onScreen.label.endsWith('The capital of Japan is'), onScreen);
-check('the guess on that floor is on screen: Tokyo 70%', onScreen.guess.some((g) => g.text === `Tokyo ${Math.round(truth.p * 100)}%`), onScreen);
+check('the guess on that floor is on screen, on the answer card: Tokyo 70%', onScreen.card.shown && onScreen.card.inView && onScreen.card.word === 'Tokyo' && onScreen.card.share === `${Math.round(truth.p * 100)}%`, onScreen.card);
 await page.screenshot({ path: `${shots}e2e-first-arrived.png` });
 await sleep(2500);
 const later = await look();

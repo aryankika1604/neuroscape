@@ -145,3 +145,15 @@ Every number below comes from running the real model; none is made up.
 - This is hiding, not dimming. We never make data fainter because it is far away, since brightness is data. Things on other floors are simply not drawn until you go there.
 - "Whole tower" (the O key) still shows everything: all 29 floors with their balls and the lines between them.
 - To see it: go to any floor, then press O and compare.
+
+## Second round, step 4: the answer card
+
+- The purple guess labels beside every floor are gone. They were small, there were 29 of them, and nobody knew which one to read.
+- Now there is one card at the end of the sentence, on the floor you are on. It shows the word the model would write next if we read its mind on this floor, with the probability as a number and as a bar.
+- Under it are up to two runner-ups, as smaller bars. All bars use the same scale: the full width of the card is 100%. A runner-up that rounds to 0% is left out.
+- Only the top floor is what the model really answers. On that floor the card is titled "The model's answer". On every other floor it says "Guess on this floor" and reminds you that it is not the real answer.
+- Floor 0 is the sentence exactly as typed, so the card says "No guess yet".
+- Sometimes the best guess is not a word. A line of underscores is shown as "____ (a blank)" and a bare space as "(a space)", so the card never looks empty or broken. The percentage is still the real one.
+- The floor ruler on the left has a small dot beside each floor where the top guess changes. For the capital sentence the last dot is floor 24, where "Tokyo" arrives and stays.
+- After a head is removed, the card adds one line with what the model guessed before, when that differs.
+- The check script now also confirms the card's numbers: the three probabilities fall in order, the top floor matches the model's own output, and the dots match a fresh run of the model.
