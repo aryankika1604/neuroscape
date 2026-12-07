@@ -209,7 +209,7 @@ export class Lab {
     const floor = this.tower.floor, compare = this.baseCompare, sentence = this.baseSentence;
     this.setTrace(this.base);
     if (this.kind !== 'tower') return;
-    if (compare || sentence > 0) this.tower.setCompare(true);          // the sentence that was changed must be on screen again
+    if (compare || sentence > 0) this.tower.setCompare(true, Math.max(1, sentence));     // the sentence that was changed must be on screen again
     this.tower.select(this.trace.lastOf(sentence));
     this.tower.setFloor(floor);
   }

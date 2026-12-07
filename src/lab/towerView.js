@@ -12,7 +12,7 @@ import { plainToken, showToken } from './trace.js';
 import { TowerScene, DY, DEPTH, TEXT, ATTENTION_MIN } from './tower.js';
 import { TILE_HEIGHT } from './tiles.js';
 import { AnswerCards, guessWord, percent, screenPoint } from './card.js';
-import { SENTENCE_COLORS } from './tokenScene.js';
+import { AlikeMeters } from './meters.js';
 
 const DEG = Math.PI / 180;
 const LENS = 28;                  // field of view in the tower, degrees: a long lens keeps the columns nearly parallel
@@ -20,6 +20,12 @@ const LENS = 28;                  // field of view in the tower, degrees: a long
 const FLOOR_VIEW_BELOW = 3;
 const FLOOR_VIEW_ABOVE = 9;
 const FLOOR_VIEW_RIGHT = 14;      // room beside the last word, for the answer card
+// From where a floor is looked at, in degrees: to the side (azimuth) and from above (elevation).
+// Two rows are seen from higher up, so that the back row shows over the front row.
+const ONE_ROW_AZIMUTH = 12, ONE_ROW_ELEVATION = 17;
+const TWO_ROWS_AZIMUTH = 5, TWO_ROWS_ELEVATION = 34;
+const WHOLE_AZIMUTH = 12, WHOLE_ELEVATION = 16;        // the whole tower
+const METER_PLACE = 0.66;         // a meter sits this far along the way from the front word to the back word
 const CARD_GAP = 1.6;             // world units between the last word and the answer card
 const CARD_GUESSES = 3;           // the top guess and up to two runner-ups
 // Attention: the exact percentage is written on the floor in front of each lit tile, and
@@ -37,6 +43,7 @@ const GLIDE_PER_FLOOR = 0.13;     // seconds of gliding per floor between two st
 const GLIDE_MIN = 0.9, GLIDE_MAX = 2.2;      // ... kept within these limits
 const QUIET_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Escape', 'p', 'P'];   // do not end a ride (Esc and P are handled in chrome.js)
 const tmp = new THREE.Vector3();
+const otherPoint = new THREE.Vector3();
 
 export class TowerView {
   constructor(lab) {
@@ -57,7 +64,8 @@ export class TowerView {
     this.playRate = 1.6;            // floors per second
     this.words = [];                // label entries: the sentence along the bottom
     this.drawerOpen = false;
-    this.compare = false;           // one tower per sentence, side by side
+    this.compare = false;           // a second sentence is shown as a second row
+    this.compareWith = 1;           // which sentence that is
     this.story = null;              // { i, t, last, hold, done } while the example's story is playing or its last caption is up
     this.textOpen = false;          // the "your text" row of the strip
     this.lineChoice = null;         // { from, layer, head, share, sentence }: the attention line that was clicked
@@ -65,6 +73,9 @@ export class TowerView {
     this._attentionSeen = -1;       // the scene's attentionVersion these labels were made for
     this.cards = new AnswerCards(document.getElementById('cards'), this.app.camera, this.app.canvas);
     this._cardKey = '';
+    this.meters = new AlikeMeters(document.getElementById('cards'), this.app.camera, this.app.canvas);
+    this.meterPairs = [];           // [[token, token]]: the matching words that have a meter
+    this._meterKey = '';
     this._whole = -1;
     this._drawerKey = '';
 
@@ -113,7 +124,7 @@ export class TowerView {
     this.legend.hidden = true;
     this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
     this._question();
-    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); this.firstNote.hidden = true; return; }
+    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); this.meters.clear(); this.firstNote.hidden = true; return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
   }
@@ -125,15 +136,22 @@ export class TowerView {
     this.question.hidden = !text;
   }
 
-  /** Every sentence as its own tower, side by side (true), or the first sentence alone (false). */
-  setCompare(on) {
-    const tr = this.trace, sc = this.scene;
-    if (!tr) return;
-    on = on && tr.meta.sentences.length > 1 && !tr.intervention;     // an intervention is already a comparison, with itself
-    if (on === this.compare) return;
+  /**
+   * Show a second sentence as a second row behind the first (true), or the first sentence
+   * alone (false). `other` says which sentence the second row is.
+   */
+  setCompare(on, other = this.compareWith) {
+    const trace = this.trace;
+    const scene = this.scene;
+    if (!trace) return;
+    const sentenceCount = trace.meta.sentences.length;
+    if (sentenceCount < 2 || trace.intervention) on = false;   // a removed head is already a comparison, with itself
+    if (other < 1 || other >= sentenceCount) other = 1;
+    if (on === this.compare && other === this.compareWith) return;
     this.compare = on;
-    sc.setTowers(on ? tr.meta.sentences.map((_, k) => k) : [0]);
-    if (!sc.shown(sc.selected)) sc.selected = tr.lastOf(0);
+    this.compareWith = other;
+    scene.setTowers(on ? [0, other] : [0]);
+    if (!scene.shown(scene.selected)) scene.selected = trace.lastOf(0);
     this._labels();
     if (this.pose === 'floor') this._enterFloor(this.floor, 1.1); else this.overview(1.1);
     this.render();
@@ -141,6 +159,7 @@ export class TowerView {
 
   setTrace(trace) {
     this.compare = false;
+    this.compareWith = 1;
     this.scene.setTrace(trace);
     this.floorTarget = this.camFloor = this.scene.floor = 0;
     this.playing = false;
@@ -211,14 +230,11 @@ export class TowerView {
     return { position: target.clone().addScaledVector(back, dist), target };
   }
 
-  /** Viewing direction: several towers are seen from the corner, so that none hides another. */
-  _azimuth() { return (this.scene.several ? 52 : 12) * DEG; }
-
   /** The whole tower (or all towers) in view, with the sentence below and the guesses beside it. */
   overview(duration = 1.3) {
     if (!this.trace) return;
     const b = this.scene.bounds();
-    const p = this._fitPose(b.min.clone().add(tmp.set(0, -6, 0)), b.max.clone().add(tmp.set(14, 4, 4)), this._azimuth(), 16 * DEG);
+    const p = this._fitPose(b.min.clone().add(tmp.set(0, -6, 0)), b.max.clone().add(tmp.set(14, 4, 4)), WHOLE_AZIMUTH * DEG, WHOLE_ELEVATION * DEG);
     this.pose = 'overview';
     this.app.rig.setMode('orbit');
     return this.app.rig.travelToPose(p.position, p.target, duration, 0);
@@ -234,10 +250,8 @@ export class TowerView {
     const min = bounds.min.clone().setY(floorY - FLOOR_VIEW_BELOW);
     const max = bounds.max.clone().setY(floorY + FLOOR_VIEW_ABOVE);
     max.x += FLOOR_VIEW_RIGHT;
-    // With several towers the floor is seen from higher up and more from the front, so the
-    // sentences read like lines of text, one behind the other, with the bridges between them.
-    if (this.scene.several) return this._fitPose(min, max, 22 * DEG, 38 * DEG, true);
-    return this._fitPose(min, max, this._azimuth(), 17 * DEG, true);
+    if (this.scene.towers.length > 1) return this._fitPose(min, max, TWO_ROWS_AZIMUTH * DEG, TWO_ROWS_ELEVATION * DEG, true);
+    return this._fitPose(min, max, ONE_ROW_AZIMUTH * DEG, ONE_ROW_ELEVATION * DEG, true);
   }
 
   /** Frame the current pose again (after the free screen area has changed). */
@@ -306,7 +320,10 @@ export class TowerView {
     if (hit === null || hit === undefined || hit === -1) { this.drawerOpen = false; return; }
     if (hit.line !== undefined) { this._chooseLine(hit.line); return; }
     const token = typeof hit === 'number' ? hit : hit.token;
-    if (!this.scene.shown(token)) { this.scene.selected = token; this.setCompare(true); }   // it lives in another sentence
+    if (!this.scene.shown(token)) {                            // it lives in a sentence that is not shown: make that the second row
+      this.scene.selected = token;
+      this.setCompare(true, this.trace.tokens[token].sentence);
+    }
     this.scene.selected = token;
     for (const w of this.words) w.cls = w.token === token ? `${w.base} sel` : w.base;
     if (typeof hit !== 'number') {
@@ -351,7 +368,8 @@ export class TowerView {
     const tr = this.trace, step = tr.story[i];
     this.story.i = i;
     this.story.t = 0;                                          // seconds here, counted once the camera has arrived
-    this.setCompare(tr.meta.storyCompare || step.sentence > 0 || this.compare);
+    const wantCompare = tr.meta.storyCompare || step.sentence > 0 || this.compare;
+    this.setCompare(wantCompare, step.sentence > 0 ? step.sentence : this.compareWith);
     const token = tr.at(step.sentence, step.pos);
     this.select(token);
     // close up on a word that other sentences share, the drawer gives the exact similarities the caption talks about
@@ -587,7 +605,7 @@ export class TowerView {
     const ghost = sc.ghost?.sentence;                          // the untouched run behind an intervention: no text of its own
     for (const k of sc.towers) {
       if (k === ghost) continue;
-      const s = tr.sentence(k), color = SENTENCE_COLORS[k % SENTENCE_COLORS.length];
+      const s = tr.sentence(k), color = sc.colorOf(k);
       s.tokens.forEach((text, p) => {
         const i = s.start + p;
         sc.position(i, 0, tmp);
@@ -603,6 +621,32 @@ export class TowerView {
   /** Hand the label system everything the tower writes: the sentence and the attention percentages. */
   _setLabels() {
     this.app.labels.set('tags', [...this.words, ...this.shares]);
+  }
+
+  // ----------------------------------------------------- "how alike" meters
+
+  /** Decide which pairs of matching words get a meter, and give every meter its value for a floor. */
+  _fillMeters(layer) {
+    const scene = this.scene;
+    this.meterPairs = [];
+    if (scene.tilesOn && scene.towers.length === 2) this.meterPairs = scene.bridgePairs();
+    this.meters.setCount(this.meterPairs.length);
+    for (let n = 0; n < this.meterPairs.length; n++) {
+      const pair = this.meterPairs[n];
+      this.meters.setValue(n, this.trace.cos(layer, pair[0], pair[1]));
+    }
+  }
+
+  /** Keep every meter between its two words, on the floor. */
+  _placeMeters() {
+    const scene = this.scene;
+    for (let n = 0; n < this.meterPairs.length; n++) {
+      const pair = this.meterPairs[n];
+      scene.position(pair[0], scene.floor, tmp);
+      scene.position(pair[1], scene.floor, otherPoint);
+      tmp.lerp(otherPoint, METER_PLACE);                     // nearer the back row, where the front tiles do not cover it
+      this.meters.place(n, tmp);
+    }
   }
 
   // -------------------------------------------------------------- attention
@@ -669,7 +713,8 @@ export class TowerView {
   /** What the card of one sentence says on a floor (see card.js for the format). */
   _cardContent(sentence, layer) {
     const trace = this.trace;
-    const content = { heading: 'Guess on this floor', final: false, guesses: [], note: 'Only the top floor is the model’s real answer', before: '' };
+    const content = { heading: 'Guess on this floor', final: false, compact: false, guesses: [], note: 'Only the top floor is the model’s real answer', before: '' };
+    if (this._cardSentences().length > 1) content.compact = true;      // two rows, two cards: each shows its top guess only
     if (layer === 0) {
       // Floor 0 is the typed words themselves; reading a guess off it only gives the last word back.
       content.note = 'Floor 0 is the sentence as it was typed';
@@ -724,7 +769,9 @@ export class TowerView {
       tmp.x += scene.tokW[lastToken] / 2 + CARD_GAP;
       tmp.y = scene.floor * DY;
       if (scene.tilesOn) tmp.y += TILE_HEIGHT / 2;             // level with the middle of the word tiles
-      this.cards.place(n, tmp, area);
+      const cardTop = this.cards.place(n, tmp, area);
+      // the next card belongs to the row behind, which is higher on screen: keep it above this one
+      if (cardTop !== null) area.bottom = cardTop;
     }
   }
 
@@ -771,6 +818,9 @@ export class TowerView {
     const cardKey = `${whole}|${sc.towers.join()}`;
     if (cardKey !== this._cardKey) { this._cardKey = cardKey; this._fillCards(whole); }
     this._placeCards();
+    const meterKey = `${whole}|${sc.towers.join()}|${sc.selected}|${sc.tilesOn}`;
+    if (meterKey !== this._meterKey) { this._meterKey = meterKey; this._fillMeters(whole); }
+    this._placeMeters();
     const key = `${whole}|${sc.selected}|${sc.head}|${this.drawerOpen}|${sc.towers.join()}`;
     if (key !== this._drawerKey) { this._drawerKey = key; this._drawer(); }
     const play = this.el.querySelector('#tw-play');
@@ -804,7 +854,7 @@ export class TowerView {
           <option value="-1">Average of ${tr.H} heads</option>
           ${Array.from({ length: tr.H }, (_, h) => `<option value="${h}">Head ${h + 1}</option>`).join('')}
         </select>
-        <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 && !iv ? '' : 'disabled'} title="Put each sentence of this example in its own tower, side by side, and join the words they share (C). Close up, only the current floor and the ones next to it are drawn.">Compare</button>
+        <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 && !iv ? '' : 'disabled'} title="Put a second sentence of this example behind the first, as a second row, and show how alike the words they share are (C).">Compare</button>
         ${recorded.length ? `<select id="tw-cut" aria-label="Remove an attention head" title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an amber line, then press Delete.">
           <option value="">Remove a head…</option>
           ${recorded.map((r, k) => `<option value="${k}"${iv && iv.layer === r.layer && iv.head === r.head ? ' selected' : ''}>Floor ${r.layer} · head ${r.head + 1} · ${esc(r.why)}</option>`).join('')}
@@ -887,7 +937,7 @@ export class TowerView {
     this.legend.innerHTML = `
       <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two. The scale runs from 0° (unchanged) to ${scaleTop}°, the largest turn on floors 2 and up in this example. Floor 1 turns more than that (${c.floor1Deg[0]}–${c.floor1Deg[1]}°) and is drawn at full."><span class="sw glow"></span><span>Bright, lifted, thick = word changed · 0°–${scaleTop}°</span></div>
       <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word and to itself. The percentages are exact. How amber a tile is, is relative to the strongest word other than the first; shares under ${ATTENTION_MIN * 100}% are not shown. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
-      ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
+      ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Meter = same word in two sentences · how alike</span></div>` : ''}
       ${tr.intervention ? '<div class="row" title="One attention head has been switched off at one floor and the model run again from there. The bright tower is the changed run. Behind it, from that floor up, stands a faint copy of the untouched run. A bridge joins each word to its copy: thick means the removal barely changed that state, thin means it changed it a lot (cosine similarity in 1,024 dimensions)."><span class="sw ghost"></span><span>Faint = before the head was removed · bridge = still alike</span></div>' : ''}
       ${first}
       <div class="row dim" title="The model computes whole layers only. The glide of the camera and of the highlight between two floors is animation for the eye; no value is ever interpolated.">Gliding between floors is animation only</div>`;
@@ -900,7 +950,7 @@ export class TowerView {
     const tr = this.trace, sc = this.scene, i = sc.selected;
     if (!this.visible || !this.lab.active || !tr || !this.drawerOpen || i < 0 || !sc.shown(i)) { this.panel.hidden = true; return; }
     const layer = Math.round(sc.floor), tok = tr.tokens[i], sent = tr.sentence(tok.sentence);
-    const color = SENTENCE_COLORS[tok.sentence % SENTENCE_COLORS.length];
+    const color = sc.colorOf(tok.sentence);
     const bar = (p) => `<i class="bar" style="width:${Math.max(2, Math.min(100, p * 100)).toFixed(0)}%"></i>`;
 
     const guesses = tr.lens(layer, i).map((c) =>
@@ -921,7 +971,7 @@ export class TowerView {
     };
     const same = twins.map((j) => {
       const t = tr.tokens[j];
-      return `<div class="twin" data-i="${j}" title="Cosine similarity of the two 1,024-number states on every floor; the line marks this floor"><span class="dot" style="color:${SENTENCE_COLORS[t.sentence % SENTENCE_COLORS.length]}"></span>
+      return `<div class="twin" data-i="${j}" title="Cosine similarity of the two 1,024-number states on every floor; the line marks this floor"><span class="dot" style="color:${sc.colorOf(t.sentence)}"></span>
         <span class="where">sentence ${t.sentence + 1}</span>${spark(j)}<span class="s">${tr.cos(layer, i, j).toFixed(2)}</span></div>`;
     }).join('');
 

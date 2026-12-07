@@ -56,7 +56,7 @@
     "She deposited the money in the bank",
     "They opened an account at the bank"
    ],
-   "bytes": 177976,
+   "bytes": 177848,
    "interventions": [
     {
      "file": "bank.x7-8.nst",
@@ -198,7 +198,7 @@
     "The mattress has a broken spring",
     "Deer drank from the mountain spring"
    ],
-   "bytes": 128168,
+   "bytes": 128080,
    "interventions": [
     {
      "file": "spring.x1-2.nst",

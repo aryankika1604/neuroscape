@@ -45,14 +45,16 @@ export class AnswerCards {
 
   /**
    * Fill card number `index`. `content` is
-   *   { heading, final, guesses: [{ word, share }], note, before }
+   *   { heading, final, compact, guesses: [{ word, share }], note, before }
    * guesses[0] is the top guess; `share` is a probability from 0 to 1. An empty list
-   * means there is no guess to show. `before` is an optional extra line.
+   * means there is no guess to show. `before` is an optional extra line. A compact card
+   * (used when two rows each have one) shows the top guess only.
    */
   setContent(index, content) {
     const element = this.elements[index];
     if (!element) return;
     element.classList.toggle('final', content.final);
+    element.classList.toggle('compact', content.compact);
     element.innerHTML = cardHtml(content);
   }
 
@@ -60,6 +62,8 @@ export class AnswerCards {
    * Put card number `index` at a 3D point: its left edge, at middle height, sits there.
    * `area` = { top, bottom } in screen pixels is the part of the screen the controls leave
    * free; a card is pushed back inside it rather than drawn under the controls.
+   * Returns the screen height of the card's top edge (or null if the card is not shown),
+   * so that the next card can be kept above this one.
    */
   place(index, worldPoint, area) {
     const element = this.elements[index];
@@ -67,7 +71,7 @@ export class AnswerCards {
     const point = screenPoint(worldPoint, this.camera, this.canvas);
     if (!point) {
       element.style.display = 'none';
-      return;
+      return null;
     }
     const rect = this.canvas.getBoundingClientRect();
     let x = point.x;
@@ -81,6 +85,7 @@ export class AnswerCards {
     const furthestRight = rect.right - SCREEN_MARGIN - element.offsetWidth;
     if (x > furthestRight) x = furthestRight;
     element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(0, -50%)`;
+    return y - halfHeight;
   }
 }
 
@@ -130,14 +135,15 @@ function cardHtml(content) {
     if (top.word.length > LONG_WORD) topClass += ' long';
     html += `<div class="${topClass}"><span class="answer-word">${escapeHtml(top.word)}</span><span class="answer-share">${percent(top.share)}</span></div>`;
     html += barHtml(top.share);
-    const runners = content.guesses.slice(1, 1 + MAX_RUNNERS);
+    let runners = content.guesses.slice(1, 1 + MAX_RUNNERS);
+    if (content.compact) runners = [];
     for (const runner of runners) {
       html += `<div class="answer-runner"><span class="answer-word">${escapeHtml(runner.word)}</span><span class="answer-share">${percent(runner.share)}</span></div>`;
       html += barHtml(runner.share);
     }
   }
   if (content.before) html += `<div class="answer-before">${escapeHtml(content.before)}</div>`;
-  if (content.note) html += `<div class="answer-note">${escapeHtml(content.note)}</div>`;
+  if (content.note && !content.compact) html += `<div class="answer-note">${escapeHtml(content.note)}</div>`;
   return html;
 }
 

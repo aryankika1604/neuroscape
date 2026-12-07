@@ -62,10 +62,9 @@ EXAMPLES = [
         "note": "All three sentences end in the same token; the two money banks stay close "
                 "(cosine never below 0.87) while the river bank drifts to 0.53 at layer 9 and back to about 0.8.",
         "story": [
-            {"layer": 0, "sentence": 0, "pos": -1, "text": "All three sentences end in “bank”. At floor 0 they match."},
-            {"layer": 9, "sentence": 0, "pos": -1, "text": "By floor 9 the river bank is least like the others."},
-            {"layer": 9, "sentence": 1, "pos": -1, "whole": True, "text": "The two money banks stay close on every floor."},
-            {"layer": 28, "sentence": 0, "pos": -1, "text": "At the top the river bank has partly come back."},
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "Both end in “bank”. At floor 0 they are 100% alike."},
+            {"layer": 9, "sentence": 0, "pos": -1, "text": "By floor 9 they are least alike: 53%."},
+            {"layer": 28, "sentence": 0, "pos": -1, "text": "At the top they are closer again: 80%."},
         ],
     },
     {
@@ -78,7 +77,7 @@ EXAMPLES = [
         "story": [
             {"layer": 0, "sentence": 0, "pos": -1, "text": "Two sentences, the same until the last word."},
             {"layer": 14, "sentence": 0, "pos": -1, "whole": True, "text": "Every earlier word matches exactly, on every floor."},
-            {"layer": 14, "sentence": 0, "pos": -1, "text": "Only “big” and “small” differ, so they get no bridge."},
+            {"layer": 14, "sentence": 0, "pos": -1, "text": "Only “big” and “small” differ, so they get no meter."},
             {"layer": 28, "sentence": 1, "pos": -1, "text": "Both end with the same guess: a full stop."},
         ],
     },
@@ -106,10 +105,9 @@ EXAMPLES = [
         ],
         "note": "Season, coil and water source share one token; the three are furthest apart around layer 7 and closer again near the top.",
         "story": [
-            {"layer": 0, "sentence": 0, "pos": -1, "text": "One word, three meanings: season, coil, water."},
-            {"layer": 7, "sentence": 0, "pos": -1, "text": "Floor 7: season and coil are furthest apart, 0.56."},
-            {"layer": 7, "sentence": 1, "pos": -1, "text": "Coil and water are 0.63 alike here."},
-            {"layer": 27, "sentence": 0, "pos": -1, "whole": True, "text": "Higher up all three drift back together."},
+            {"layer": 0, "sentence": 0, "pos": -1, "text": "One word, two meanings here: a season and a coil."},
+            {"layer": 7, "sentence": 0, "pos": -1, "text": "Floor 7: season and coil are least alike, 56%."},
+            {"layer": 27, "sentence": 0, "pos": -1, "whole": True, "text": "Higher up the two drift back together."},
         ],
     },
     {
@@ -201,11 +199,17 @@ def verify(example_id: str, runs: list[dict], llm, story: list[dict]) -> None:
     if example_id == "bank":
         money = pair(1, 2)
         river = [min(a, b) for a, b in zip(pair(0, 1), pair(0, 2))]
-        assert runs[0]["ids"][-1] == runs[1]["ids"][-1] == runs[2]["ids"][-1]                   # step 1: same token
-        assert min(pair(0, 1)[0], pair(0, 2)[0], money[0]) > 0.9999                             # step 1: they match at floor 0
-        assert min(money) >= 0.87, min(money)                                                   # step 3
-        assert int(np.argmin(river)) == 9 and 0.52 <= min(river) <= 0.54, (np.argmin(river), min(river))   # step 2
-        assert 0.78 <= river[L] <= 0.84 and river[L] > min(river) + 0.2, river[L]               # step 4
+        assert runs[0]["ids"][-1] == runs[1]["ids"][-1] == runs[2]["ids"][-1]                   # the same token ends all three
+        assert min(pair(0, 1)[0], pair(0, 2)[0], money[0]) > 0.9999
+        assert min(money) >= 0.87, min(money)                                                   # the note
+        assert int(np.argmin(river)) == 9 and 0.52 <= min(river) <= 0.54, (np.argmin(river), min(river))   # the note
+        assert 0.78 <= river[L] <= 0.84 and river[L] > min(river) + 0.2, river[L]               # the note
+        # The story is about the two sentences that are shown as two rows: the river bank
+        # and the first money bank. Its percentages are what the "how alike" meter shows.
+        two_rows = pair(0, 1)
+        assert round(two_rows[0] * 100) == 100, two_rows[0]                                     # step 1
+        assert int(np.argmin(two_rows)) == 9 and round(two_rows[9] * 100) == 53, (np.argmin(two_rows), two_rows[9])   # step 2
+        assert round(two_rows[L] * 100) == 80 and two_rows[L] > two_rows[9] + 0.2, two_rows[L]  # step 3
     elif example_id == "capital":
         assert [top(k) for k in range(3)] == [" Tokyo", " Paris", " Paris"]
         assert all(21 <= stable_from(k) <= 24 for k in range(3)), [stable_from(k) for k in range(3)]
@@ -234,9 +238,8 @@ def verify(example_id: str, runs: list[dict], llm, story: list[dict]) -> None:
         assert runs[0]["ids"][-1] == runs[1]["ids"][-1] == runs[2]["ids"][-1]                   # step 1: one token
         season_coil, season_water, coil_water = pair(0, 1), pair(0, 2), pair(1, 2)
         assert min(season_coil[0], season_water[0], coil_water[0]) > 0.9999
-        assert int(np.argmin(season_coil)) == 7 and abs(season_coil[7] - 0.56) < 0.01, (np.argmin(season_coil), season_coil[7])   # step 2
-        assert abs(coil_water[7] - 0.63) < 0.01, coil_water[7]                                  # step 3
-        assert all(p[27] > p[7] + 0.2 for p in (season_coil, season_water, coil_water))         # step 4
+        assert int(np.argmin(season_coil)) == 7 and round(season_coil[7] * 100) == 56, (np.argmin(season_coil), season_coil[7])   # step 2
+        assert all(p[27] > p[7] + 0.2 for p in (season_coil, season_water, coil_water))         # step 3 (true for all three pairs)
         assert int(np.argmin([min(a, b, c) for a, b, c in zip(season_coil, season_water, coil_water)])) == 7   # the note
     elif example_id == "agreement":
         assert [top(0), top(1)] == [" is", " are"]                                              # steps 3 and 4

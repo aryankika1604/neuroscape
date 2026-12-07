@@ -3,7 +3,7 @@
 // Position is structural only and carries no measured quantity:
 //   x  where the token is written in the sentence (pieces of one word sit together)
 //   y  the layer ("floor"): 0 at the bottom is the input, L at the top is the output
-//   z  which sentence the token belongs to (one tower per sentence)
+//   z  which sentence the token belongs to: two sentences stand as two rows, one behind the other
 //
 // Everything measured is drawn on top of that frame, one visual channel per quantity:
 //   glow of a sphere, and thickness + brightness of the column below it
@@ -34,7 +34,6 @@ import {
 } from '../shaders/tower.glsl.js';
 import { continuesWord, plainToken } from './trace.js';
 import { WordTiles } from './tiles.js';
-import { SENTENCE_COLORS } from './tokenScene.js';
 
 export const DY = 7;                  // world units between two floors
 export const DEPTH = 9;               // front-to-back size of a floor
@@ -55,7 +54,9 @@ const LINE_BOW_PER_UNIT = 0.12;       // ... plus this much per world unit betwe
 export const ATTENTION_MIN = 0.02;    // attention shares below this are not shown
 
 const BRIDGE_SEG = 8;
-const GHOST_GAP = 13;                 // how far behind the tower its ghost stands
+const ROW_GAP = 13;                   // distance between the two rows when two sentences are shown
+// Colour of the front row and of the back row. Neither is amber: amber means attention.
+export const ROW_COLORS = ['#78e5d7', '#b4a2ff'];
 const GHOST_DIM = 0.3;                // the ghost is the same colour, this much darker
 const BRIDGE_GAIN = 0.5;       // bridge radius when the two states are identical (cosine 1)
 
@@ -73,7 +74,7 @@ export class TowerScene {
     this.group.visible = false;
 
     this.trace = null;
-    this.towers = [];               // sentence indices that are shown, front to back
+    this.towers = [];               // sentence indices that are shown, front row first (two at most)
     this.floor = 0;                 // the floor the viewer is on; fractional while travelling
     this.focus = 0;                 // 0 = overview, 1 = parked at a floor (fades far floors)
     this.selected = -1;             // token index
@@ -227,7 +228,7 @@ export class TowerScene {
     this.tiles.dispose();
   }
 
-  /** Choose which sentences are drawn. Each gets its own tower; they never share space. */
+  /** Choose which sentences are drawn. Each gets its own row; they never share space. */
   setTowers(list) {
     this.towers = list.slice();
     this._rebuild();
@@ -235,8 +236,12 @@ export class TowerScene {
 
   // ------------------------------------------------------------------ layout
 
-  /** True when several different sentences stand side by side (a ghost is not another sentence). */
-  get several() { return this.towers.length > 1 && !this.ghost; }
+  /** Colour of a sentence: that of the row it stands in (a sentence that is not shown gets the back row's). */
+  colorOf(sentence) {
+    const row = this.towers.indexOf(sentence);
+    if (row === 0) return ROW_COLORS[0];
+    return ROW_COLORS[1];
+  }
 
   /** Is this token part of a tower that is currently drawn? */
   shown(i) { return this.towerZ[this.trace.tokens[i].sentence] !== undefined; }
@@ -258,17 +263,18 @@ export class TowerScene {
     const tr = this.trace, L = tr.L;
     this.span = Math.max(...this.towers.map((k) => this.width[k]));
     this.x0 = -this.span / 2;                                  // towers share their left edge
-    this.gap = this.span * 0.6 + 12;                           // distance between two towers
+    // The sentences stand as rows, one behind the other, the first one in front.
     this.towerZ = [];
-    this.towers.forEach((k, j) => { this.towerZ[k] = ((this.towers.length - 1) / 2 - j) * this.gap; });
-    if (this.ghost) { this.towerZ[0] = 0; this.towerZ[this.ghost.sentence] = -GHOST_GAP; }
+    for (let row = 0; row < this.towers.length; row++) {
+      this.towerZ[this.towers[row]] = ((this.towers.length - 1) / 2 - row) * ROW_GAP;
+    }
 
     let nf = 0, ns = 0, nc = 0, np = 0;
     for (const k of this.towers) {
       const ghost = this.ghost?.sentence === k, from = ghost ? this.ghost.from : 0;
       const s = tr.sentence(k), z = this.towerZ[k], w = this.width[k] + 2 * MARGIN;
       // a ghost is the same sentence as the tower in front of it: same colour, darker
-      col.set(SENTENCE_COLORS[(ghost ? 0 : k) % SENTENCE_COLORS.length]).multiplyScalar(ghost ? GHOST_DIM : 1);
+      col.set(ghost ? ROW_COLORS[0] : this.colorOf(k)).multiplyScalar(ghost ? GHOST_DIM : 1);
       for (let l = 0; l <= L && !ghost; l++) {
         m4.compose(a.set(this.x0 + this.width[k] / 2, l * DY, z), q0, s3.set(w, 1, DEPTH));
         this.floors.setMatrixAt(nf, m4);
@@ -323,7 +329,7 @@ export class TowerScene {
     const words = [];
     for (const k of this.towers) {
       const isGhost = this.ghost?.sentence === k;
-      const color = new THREE.Color(SENTENCE_COLORS[(isGhost ? 0 : k) % SENTENCE_COLORS.length]);
+      const color = new THREE.Color(isGhost ? ROW_COLORS[0] : this.colorOf(k));
       if (isGhost) color.multiplyScalar(GHOST_DIM);
       const sentence = trace.sentence(k);
       for (let p = 0; p < sentence.tokens.length; p++) {
@@ -406,17 +412,14 @@ export class TowerScene {
     this.bridges.mesh.renderOrder = 3;
     this.group.add(this.bridges.mesh);
     const pts = new Float32Array((BRIDGE_SEG + 1) * 3);
-    const order = (i) => this.towers.indexOf(tr.tokens[i].sentence);
     let n = 0;
     for (const [i, j] of pairs) {
-      const direct = Math.abs(order(i) - order(j)) === 1;      // neighbours: a straight bridge
       for (let l = this.ghost ? this.ghost.from : 0; l <= L; l++) {
         const cos = tr.cos(l, i, j);
         if (cos <= 0) continue;                                // nothing in common: no bridge at all
         this.position(i, l, a);
         this.position(j, l, b);
-        c.addVectors(a, b).multiplyScalar(0.5);
-        if (!direct) c.y += 3.4;                               // bow over the tower standing in between
+        c.addVectors(a, b).multiplyScalar(0.5);                // a straight bridge from one row to the other
         sampleBezier(a, c, b, BRIDGE_SEG, pts);
         this.bridges.write(n++, pts, BRIDGE_GAIN * cos, PALE, PALE, cos, 0);
         this.bridgeList.push({ a: i, b: j, layer: l, cos });

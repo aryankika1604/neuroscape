@@ -281,3 +281,16 @@ body.present #question { top: 22px; }
 #first-note[aria-pressed="true"]::before { background: #ffb23e; }
 #first-note:hover { border-color: #ffb23e; }
 
+/* Two rows (Compare): a compact answer card per row, and the "how alike" meter between matching words. */
+.answer-card.compact { width: 168px; padding: 8px 12px 10px; }
+.answer-card.compact .answer-head { font-size: 10px; }
+.answer-card.compact .answer-top { margin-top: 2px; }
+.answer-card.compact .answer-top .answer-word { font-size: 19px; }
+.answer-card.compact .answer-top .answer-share { font-size: 16px; }
+.answer-card.compact .answer-none { font-size: 16px; margin-top: 0; }
+.alike-meter { position: absolute; left: 0; top: 0; padding: 4px 9px 6px; background: rgba(17, 26, 43, .93); border: 1px solid var(--line); border-radius: 9px; white-space: nowrap; font: 600 13.5px ui-monospace, "SF Mono", Menlo, monospace; color: #fff; }
+.alike-bar { height: 5px; margin-top: 3px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.alike-bar i { display: block; height: 100%; border-radius: 3px; background: #dbe6f8; }
+.alike-meter.small { padding: 2px 5px 4px; font-size: 11.5px; }
+.alike-meter.small .alike-bar { height: 4px; margin-top: 2px; }
+

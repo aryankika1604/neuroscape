@@ -171,3 +171,16 @@ Every number below comes from running the real model; none is made up.
 - Tile brightness still means "how much this word changed". Only the colour and the edge of a tile show attention, so the two do not mix.
 - You can still click a line and press Delete to remove the head behind it (this needs the local server for heads that were not recorded).
 - Attention shows where a word looks. It does not show why the model answers as it does.
+
+## Second round, step 6: compare as two rows
+
+- Compare used to put up to three towers side by side, seen from a corner. It was hard to see which word belonged to which sentence.
+- Now a second sentence stands directly behind the first, as a second row on the same floor. The front row is green, the back row is purple. Neither is amber, because amber already means attention.
+- Where both rows contain the same word, one small meter sits between the two tiles. It says "how alike", for example "53% alike".
+- That number is the cosine similarity stored in the trace file: how much the model's two internal versions of that word point the same way. 100% means identical, 0% means nothing in common. It is shown as it is, not rescaled.
+- For the bank example the meter reads 100% on floor 0 (the word has no context yet), drops to 53% on floor 9, and comes back to 80% at the top. The story captions quote these same numbers, and the build script checks them against the model.
+- If the selected word is shared, only its meter is shown. Otherwise every shared word gets one. When there are many (the trophy example has 12) they are written short: just "100%".
+- Two rows at most. An example with three sentences shows the first two. Clicking a word of the third sentence in the side panel makes that sentence the second row.
+- Each row has its own small answer card with the top guess only.
+- The view after removing a head uses the same two rows: the changed run in front, the untouched run faint behind it, with a meter for every word.
+- On the whole tower the two towers stand one behind the other, joined by a bridge on every floor. Its thickness is the same number.

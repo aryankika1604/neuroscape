@@ -389,69 +389,115 @@ await page.mouse.click(noTwin.x, noTwin.y); await sleep(300);
 check('a word that is in no other sentence gets no "same word" section', await ev(() => !document.getElementById('panel').hidden && document.querySelectorAll('#panel .twin').length === 0 && document.querySelector('#panel h2').textContent === 'sat'));
 await page.keyboard.press('Escape');
 
-// ------------------------------------------------------------ compare: one tower per sentence, with bridges
+// ------------------------------------------------------------ compare: two sentences as two rows
 const off = await ev(() => { const t = neuroscape.lab.tower; return { compare: t.compare, towers: t.scene.towers, bridges: t.scene.bridgeList.length, btn: document.getElementById('tw-compare').className }; });
-check('compare is off by default: one tower, no bridges', !off.compare && off.towers.join() === '0' && off.bridges === 0 && !off.btn.includes('active'), off);
-await ev(() => neuroscape.lab.tower.select(neuroscape.lab.trace.lastOf(0)));     // "bank": a word all three sentences share
+check('compare is off by default: one row, no bridges', !off.compare && off.towers.join() === '0' && off.bridges === 0 && !off.btn.includes('active'), off);
+await ev(() => neuroscape.lab.tower.select(neuroscape.lab.trace.lastOf(0)));     // "bank": a word both sentences share
 await page.click('#tw-whole'); await sleep(1400);
 await page.click('#tw-compare'); await sleep(1900);
-const cmp = await ev(() => {
+const rows = await ev(() => {
   const t = neuroscape.lab.tower, sc = t.scene, tr = t.trace, L = tr.L, cam = neuroscape.camera;
-  const zs = sc.towers.map((k) => sc.towerZ[k]);
-  // every sphere of one tower shares its z, and no two towers share one
-  let mixed = 0;
-  for (const tok of tr.tokens) for (let l = 0; l <= L; l += 7) if (sc.position(tok.index, l).z !== sc.towerZ[tok.sentence]) mixed++;
-  // boxes of the towers do not overlap in space
-  const gapOk = zs.every((z, k) => k === 0 || Math.abs(z - zs[k - 1]) > 9 + 2);
-  const b = sc.bounds();
-  const corners = []; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) { const v = cam.position.clone().set(x, y, z).project(cam); corners.push([(v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight]); }
-  // bridges of the selected word (bank): river (sentence 1) to the two money banks, and money to money
-  const bank = tr.tokens.filter((x) => x.text === ' bank').map((x) => x.index);
-  const of = (i, j) => sc.bridgeList.filter((e) => (e.a === i && e.b === j) || (e.a === j && e.b === i)).sort((x, y) => x.layer - y.layer);
-  const river = of(bank[0], bank[1]), money = of(bank[1], bank[2]);
-  let cosErr = 0; for (const e of sc.bridgeList) cosErr = Math.max(cosErr, Math.abs(e.cos - tr.cos(e.layer, e.a, e.b)));
+  // every word of a sentence stands in the row of that sentence
+  let outOfRow = 0, shownTokens = 0;
+  for (const token of tr.tokens) {
+    if (!sc.shown(token.index)) continue;
+    shownTokens++;
+    if (sc.position(token.index, 0).z !== sc.towerZ[token.sentence]) outOfRow++;
+  }
+  // the whole picture is on screen
+  const box = sc.bounds();
+  let onScreen = true;
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    const v = cam.position.clone().set(x, y, z).project(cam);
+    const px = (v.x * 0.5 + 0.5) * innerWidth, py = (-v.y * 0.5 + 0.5) * innerHeight;
+    if (px < 40 || px > innerWidth - 40 || py < 55 || py > innerHeight - document.getElementById('dock').offsetHeight) onScreen = false;
+  }
+  // the bridges on the whole tower: one per floor, between the two "bank" tokens
+  const bridges = sc.bridgeList.slice().sort((x, y) => x.layer - y.layer);
+  let cosError = 0;
+  for (const bridge of bridges) cosError = Math.max(cosError, Math.abs(bridge.cos - tr.cos(bridge.layer, bridge.a, bridge.b)));
   // radius of tube n, read back from the generated geometry
-  const vpt = sc.bridges.vertsPerTube, P = sc.bridges.position, v = cam.position.clone();
-  let radErr = 0;
-  sc.bridgeList.forEach((e, n) => { const r = v.set(P[n * vpt * 3], P[n * vpt * 3 + 1], P[n * vpt * 3 + 2]).distanceTo(sc.position(e.a, e.layer)); radErr = Math.max(radErr, Math.abs(r - 0.5 * e.cos)); });
-  const rc = river.map((e) => e.cos), lowest = rc.indexOf(Math.min(...rc));
-  return { compare: t.compare, towers: sc.towers, distinctZ: new Set(zs).size, mixed, gapOk, spheres: sc.spheres.count, N: tr.N, floors: sc.floors.count,
-    onScreen: corners.every(([x, y]) => x > 40 && x < innerWidth - 40 && y > 55 && y < innerHeight - document.getElementById('dock').offsetHeight),
-    pairs: sc.bridgeList.length / (L + 1), ids: [...new Set(sc.bridgeList.flatMap((e) => [tr.tokens[e.a].text, tr.tokens[e.b].text]))], cosErr, radErr,
-    river: [rc[0], rc[lowest], rc[L]].map((x) => +x.toFixed(2)), lowest, money: +Math.min(...money.map((e) => e.cos)).toFixed(2),
-    legend: document.getElementById('twlegend').textContent.includes('Bridge = same word in two sentences'),
-    words: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none' && !e.classList.contains('here')).length,
-    cards: document.querySelectorAll('#cards .answer-card').length };
+  const perTube = sc.bridges.vertsPerTube, positions = sc.bridges.position, corner = cam.position.clone();
+  let radiusError = 0;
+  sc.bridgeList.forEach((bridge, n) => {
+    const radius = corner.set(positions[n * perTube * 3], positions[n * perTube * 3 + 1], positions[n * perTube * 3 + 2]).distanceTo(sc.position(bridge.a, bridge.layer));
+    radiusError = Math.max(radiusError, Math.abs(radius - 0.5 * bridge.cos));
+  });
+  const values = bridges.map((bridge) => bridge.cos);
+  const lowest = values.indexOf(Math.min(...values));
+  return {
+    compare: t.compare, towers: sc.towers.join(), frontZ: sc.towerZ[0], backZ: sc.towerZ[1], outOfRow, shownTokens, spheres: sc.spheres.count, floors: sc.floors.count, onScreen,
+    bridgesPerFloor: bridges.length / (L + 1), bridged: [...new Set(bridges.flatMap((bridge) => [tr.tokens[bridge.a].text, tr.tokens[bridge.b].text]))].join(), cosError, radiusError,
+    lowest, atFloor0: +values[0].toFixed(2), atLowest: +values[lowest].toFixed(2), atTop: +values[L].toFixed(2),
+    colours: [sc.colorOf(0), sc.colorOf(1)], cards: document.querySelectorAll('#cards .answer-card').length,
+    words: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none').length,
+  };
 });
-check('compare: every sentence gets its own tower, side by side, never sharing space', cmp.compare && cmp.towers.join() === '0,1,2' && cmp.distinctZ === 3 && cmp.mixed === 0 && cmp.gapOk && cmp.spheres === cmp.N * 29 && cmp.floors === 87 && cmp.onScreen, cmp);
-check('each tower has its own sentence and its own answer card', cmp.words === cmp.N && cmp.cards === 3, cmp);
-check('bridges join the same word on every floor; thickness and brightness = cosine in 1,024-d', cmp.pairs === 3 && cmp.ids.join() === ' bank' && cmp.cosErr < 1e-9 && cmp.radErr < 1e-4 && cmp.legend, cmp);
-check('bank: the river bridge thins (lowest at floor 9) and partly recovers; the money bridge stays thick', cmp.river[0] > 0.999 && cmp.lowest === 9 && cmp.river[1] < 0.56 && cmp.river[2] > cmp.river[1] + 0.2 && cmp.river[2] < 0.9 && cmp.money >= 0.87, cmp);
+check('compare: two sentences as two rows, the first in front; they never share space', rows.compare && rows.towers === '0,1' && rows.frontZ - rows.backZ > 9 + 2 && rows.outOfRow === 0 && rows.spheres === rows.shownTokens * 29 && rows.floors === 58 && rows.onScreen, rows);
+check('each row has its own colour (neither is amber), its own sentence and its own answer card', rows.colours[0] !== rows.colours[1] && !rows.colours.includes('#ffb879') && rows.words === rows.shownTokens && rows.cards === 2, rows);
+check('on the whole tower, a bridge joins the same word on every floor; thickness and brightness = cosine in 1,024-d', rows.bridgesPerFloor === 1 && rows.bridged === ' bank' && rows.cosError < 1e-9 && rows.radiusError < 1e-4, rows);
+check('bank: the two are the same at floor 0, least alike at floor 9 and closer again at the top', rows.atFloor0 > 0.99 && rows.lowest === 9 && rows.atLowest < 0.56 && rows.atTop > rows.atLowest + 0.2 && rows.atTop < 0.9, rows);
 await page.screenshot({ path: `${shots}e2e-tower-compare.png` });
 const fpsCompare = await ev(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 > 1500) res(n / 1.5); else requestAnimationFrame(f); }; requestAnimationFrame(f); }));
-check('60 fps with three towers and their bridges', fpsCompare > 55, fpsCompare);
+check('60 fps with two towers and their bridges', fpsCompare > 55, fpsCompare);
 
-// close up with several towers: only the current floor and its neighbours are drawn (hidden, never dimmed)
+// The meters as the viewer reads them, with what the trace says they should show.
+const readMeters = () => ev(() => {
+  const t = neuroscape.lab.tower, tr = t.trace, floor = t.floor;
+  const meters = [];
+  const elements = [...document.querySelectorAll('#cards .alike-meter')];
+  elements.forEach((element, n) => {
+    if (element.style.display === 'none') return;
+    const pair = t.meterPairs[n];
+    const box = element.getBoundingClientRect();
+    meters.push({
+      text: element.firstElementChild.textContent, title: element.title, bar: parseFloat(element.querySelector('i').style.width),
+      cosine: tr.cos(floor, pair[0], pair[1]), words: [tr.tokens[pair[0]].text, tr.tokens[pair[1]].text], sentences: [tr.tokens[pair[0]].sentence, tr.tokens[pair[1]].sentence],
+      x: box.left + box.width / 2, y: box.top + box.height / 2, pair,
+    });
+  });
+  return meters;
+});
+// every meter shows exactly the stored cosine similarity as a percentage, in words and as a bar
+const metersAreExact = (meters) => meters.every((m) => m.title === `${Math.round(m.cosine * 100)}% alike` && Math.abs(m.bar - Math.max(0, m.cosine * 100)) < 0.06 && m.words[0] === m.words[1]);
+
+// close up: the two rows on one floor, and one meter between the matching words
 await ev(() => neuroscape.lab.tower.setFloor(9)); await sleep(2400);
+const meters9 = await readMeters();
+const frontBank = await tileAt(7), backBank = await tileAt(14);
+check('close up, one meter sits between the two "bank" tiles: how alike = the stored cosine as a percentage (53%)', meters9.length === 1 && metersAreExact(meters9) && meters9[0].text === '53% alike' && meters9[0].words[0] === ' bank'
+  && meters9[0].y > backBank.y && meters9[0].y < frontBank.y && Math.abs(meters9[0].x - (frontBank.x + backBank.x) / 2) < 60, { meters9, frontBank, backBank });
 const slab = await ev(() => { const t = neuroscape.lab.tower, sc = t.scene, k = sc.space.kind;
-  let drawn = new Set(), flagged = 0; for (let n = 0; n < sc.space.count; n++) { if (k[n] === 0) drawn.add(sc.pickLayer[n]); else flagged++; }
-  return { slab: sc.slab, half: sc.cut.value.y / 7, centre: sc.cut.value.x / 7, drawn: [...drawn].sort((a, b) => a - b), flagged, dim: sc.tokenMaterial.uniforms.uDim.value,
-    cards: document.querySelectorAll('#cards .answer-card').length }; });
-check('close up with several towers, only floor 9 has its bridges, and each sentence has one card; nothing is dimmed and no sphere can be picked', slab.slab === 0 && Math.abs(slab.half - 0.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '' && slab.dim === 1 && slab.cards === 3, slab);
-const twin = await tileAt(14);                 // "bank" of the second sentence
-await page.mouse.click(twin.x, twin.y); await sleep(500);
-check('a token in another tower can be clicked', await ev(() => neuroscape.lab.tower.scene.selected === 14 && document.querySelector('#panel h2').textContent === 'bank' && document.querySelector('#panel .cat').textContent.includes('sentence 2')));
+  let drawn = new Set(); for (let n = 0; n < sc.space.count; n++) { if (k[n] === 0) drawn.add(sc.pickLayer[n]); }
+  return { slab: sc.slab, half: sc.cut.value.y / 7, centre: sc.cut.value.x / 7, drawn: [...drawn], dim: sc.tokenMaterial.uniforms.uDim.value,
+    cards: document.querySelectorAll('#cards .answer-card').length, compact: document.querySelectorAll('#cards .answer-card.compact').length, tiles: sc.tiles.mesh.count, shownTokens: neuroscape.lab.trace.tokens.filter((x) => sc.shown(x.index)).length }; });
+check('close up with two rows, only floor 9 has its bridge; each row has its word tiles and a compact card; nothing is dimmed and no sphere can be picked', slab.slab === 0 && Math.abs(slab.half - 0.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.length === 0 && slab.dim === 1 && slab.cards === 2 && slab.compact === 2 && slab.tiles === slab.shownTokens, slab);
+const meters0 = await (async () => { await ev(() => neuroscape.lab.tower.setFloor(0, { animate: false })); await sleep(400); return readMeters(); })();
+check('the meter follows the floor: 100% alike at floor 0', meters0.length === 1 && metersAreExact(meters0) && meters0[0].text === '100% alike', meters0);
+await ev(() => neuroscape.lab.tower.setFloor(9, { animate: false })); await sleep(1500);     // the camera glides back
+await page.mouse.click(backBank.x, backBank.y); await sleep(500);
+check('a word in the back row can be clicked', await ev(() => neuroscape.lab.tower.scene.selected === 14 && document.querySelector('#panel h2').textContent === 'bank' && document.querySelector('#panel .cat').textContent.includes('sentence 2')));
 await page.screenshot({ path: `${shots}e2e-tower-compare-floor.png` });
 await page.keyboard.press('Escape');
 
-// a shared word that is not selected: every shared word is bridged (lookahead: 12 identical words)
+// two rows at most: asking for the third sentence makes it the second row
+await ev(() => { const t = neuroscape.lab.tower; t.select(t.trace.lastOf(2)); }); await sleep(1600);
+const third = await readMeters();
+const thirdRows = await ev(() => neuroscape.lab.tower.scene.towers.join());
+check('two rows at most: choosing a word of the third sentence makes that sentence the second row', thirdRows === '0,2' && third.length === 1 && metersAreExact(third) && third[0].sentences.join() === '0,2', { thirdRows, third });
+await ev(() => { const t = neuroscape.lab.tower; t.setCompare(true, 1); t.select(t.trace.lastOf(0)); }); await sleep(1200);
+
+// a shared word that is not selected: every shared word gets a meter (lookahead: 12 identical words)
 await ev(() => neuroscape.lab.loadExample('lookahead')); await sleep(900);
 await page.focus('#scene'); await page.keyboard.press('c'); await sleep(1800);
 const look = await ev(() => { const sc = neuroscape.lab.tower.scene, tr = neuroscape.lab.trace;
   return { pairs: sc.bridgeList.length / (tr.L + 1), min: Math.min(...sc.bridgeList.map((e) => e.cos)), sel: tr.tokens[sc.selected].text, lastPair: sc.bridgeList.some((e) => tr.tokens[e.a].last) }; });
 check('lookahead: all 12 earlier words are bridged at full thickness on every floor; the differing last words are not', look.pairs === 12 && look.min > 0.9999 && look.sel === ' big' && !look.lastPair, look);
+await ev(() => neuroscape.lab.tower.setFloor(14)); await sleep(2200);
+const meters14 = await readMeters();
+check('lookahead, close up: 12 meters, all 100%, written short because there are many; none joins "big" and "small"', meters14.length === 12 && metersAreExact(meters14) && meters14.every((m) => m.text === '100%') && !meters14.some((m) => m.words[0] === ' big'), meters14);
 await page.keyboard.press('c'); await sleep(1500);
-check('C turns compare off again', await ev(() => !neuroscape.lab.tower.compare && neuroscape.lab.tower.scene.towers.length === 1 && neuroscape.lab.tower.scene.bridgeList.length === 0 && neuroscape.lab.tower.scene.slab === Infinity));
+check('C turns compare off again', await ev(() => !neuroscape.lab.tower.compare && neuroscape.lab.tower.scene.towers.length === 1 && neuroscape.lab.tower.scene.bridgeList.length === 0 && document.querySelectorAll('#cards .alike-meter').length === 0));
 await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
 
 // ------------------------------------------------------------ the old view stays reachable
@@ -483,10 +529,19 @@ await page.screenshot({ path: `${shots}e2e-tower-story.png` });
 check('Play: close up on a shared word the drawer gives the similarities (0.53 to both money banks)', await ev(() => [...document.querySelectorAll('#panel .twin .s')].map((e) => e.textContent).join() === '0.53,0.53'));
 await next(); await sleep(2600);
 const s2b = await story();
-check('Play: a step about every floor is shown on the whole tower', s2b.on && s2b.i === 2 && s2b.caption === 'The two money banks stay close on every floor.' && s2b.pose === 'overview' && await ev(() => neuroscape.lab.tower.scene.slab === Infinity && document.getElementById('panel').hidden), s2b);
+const metersTop = await readMeters();
+check('Play: the last step is the top floor, and the caption quotes what the meter shows (80%)', s2b.on && s2b.i === 2 && s2b.caption === 'At the top they are closer again: 80%.' && s2b.floor === 28 && s2b.pose === 'floor' && metersTop.length === 1 && metersTop[0].text === '80% alike', { s2b, metersTop });
 await page.keyboard.press('Escape'); await sleep(300);
 const s3 = await story();
-check('Esc hands control back: the ride stops where it is', !s3.on && s3.caption === null && s3.floor === 9 && s3.button === 'Play', s3);
+check('Esc hands control back: the ride stops where it is', !s3.on && s3.caption === null && s3.floor === 28 && s3.button === 'Play', s3);
+// a step about "every floor" is shown on the whole tower (the second step of the lookahead example)
+await ev(() => neuroscape.lab.loadExample('lookahead')); await sleep(900);
+await page.click('#tw-play'); await sleep(1500);
+await next(); await sleep(2800);
+const wholeStep = await story();
+check('Play: a step about every floor is shown on the whole tower', wholeStep.on && wholeStep.i === 1 && wholeStep.caption === 'Every earlier word matches exactly, on every floor.' && wholeStep.pose === 'overview' && await ev(() => neuroscape.lab.tower.scene.slab === Infinity && document.getElementById('panel').hidden), wholeStep);
+await page.keyboard.press('Escape'); await sleep(300);
+await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
 await ev(() => neuroscape.lab.tower.setFloor(9)); await sleep(1500);
 await page.click('#tw-play'); await sleep(1200);
 await page.mouse.move(760, 330); await page.mouse.wheel({ deltaY: -120 }); await sleep(600);

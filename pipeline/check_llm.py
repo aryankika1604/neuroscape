@@ -128,6 +128,22 @@ def main():
     check(np.allclose(arrays["change"][:, :T], ch, atol=1e-6), "the stored change equals the one checked above")
     check(len(blob) < 2_000_000, f"the file is {len(blob) / 1e3:.0f} kB (limit 2 MB)")
 
+    print("how alike the same word is in two sentences (tower: the meter between two rows)")
+    # The meter prints the cosine similarity that is stored in the trace file. Here the same
+    # number is worked out again from the two fresh runs, for "bank" on every layer.
+    stored_cos = arrays["cosRaw"].reshape(L + 1, meta["count"], meta["count"]) / 32767
+    worst_gap = 0.0
+    bank_alike = []
+    for layer in range(L + 1):
+        fresh = cos(a["hidden"][layer, ia], b["hidden"][layer, ib])
+        kept = float(stored_cos[layer, ia, T + ib])
+        worst_gap = max(worst_gap, abs(kept - fresh))
+        bank_alike.append(kept)
+    check(worst_gap < 1e-4, f"the stored value equals the cosine of the two 1,024-number states on every layer (largest gap {worst_gap:.1e})")
+    lowest_layer = int(np.argmin(bank_alike))
+    check(round(bank_alike[0] * 100) == 100 and lowest_layer == 9 and round(bank_alike[9] * 100) == 53 and round(bank_alike[L] * 100) == 80,
+          f"river bank and money bank: 100% alike at layer 0, least alike at layer {lowest_layer} ({bank_alike[lowest_layer]:.0%}), {bank_alike[L]:.0%} at the top")
+
     print("the floor where the answer appears (tower: first look)")
     # the two sentences above only settle on the top floor; the third one settles lower down
     c = run_sentence(llm, "The capital of Japan is")

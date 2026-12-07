@@ -107,7 +107,7 @@
         <li>How amber a tile is, is relative to the strongest word other than the first on that floor. The printed percentages are exact.</li>
         <li>The first word of a sentence takes a large share on most floors, so it gets a note (“62% resting on the first word”) and is not lit. Click the note to light it too.</li>
         <li><b>The card</b> at the end of the sentence: the model’s best guess for the next word if it were read out on this floor, with up to two runner-ups. Only the top floor is its real answer. A small mark on the floor ruler shows where the top guess changes.</li>
-        <li><b>Bridges</b> (Compare): the same word in two sentences. Thick means the model treats them alike on that floor.</li>
+        <li><b>Two rows</b> (Compare): a second sentence stands behind the first. Where both contain the same word, a meter between the two says how alike the model’s two versions of that word are on this floor, from 0% to 100%. On the whole tower the same number is the thickness of the bridge between them.</li>
         <li><b>Remove a head</b>: the model is run again with one attention head switched off. The bright tower is the new run; the faint one behind it is the old run. One line gives the answer before and after.</li>
       </ul>
       <p class="small"><b>Keep in mind.</b> Guesses on low floors are rough: the model was only trained to be read at the top. Attention shows where a word looks, not why the model answers as it does. Gliding between floors is animation; the model has no “floor 7.4”. The first word of a sentence behaves oddly in this model and is left out when the glow scale is set.</p>
