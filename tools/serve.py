@@ -12,30 +12,47 @@ Only the standard library is used. To also run the language model, start
 pipeline/llm_server.py instead (not as well: one server per port).
 """
 import argparse
-import functools
 import http.server
 import pathlib
 import socket
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parent.parent   # the project folder
+DEFAULT_PORT = 8000
+PORT_PROBE_SECONDS = 0.3                                # how long to wait when testing a port
+LOCALHOST_ADDRESSES = ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1"))
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    """Answers every request with a file from the project folder."""
+
+    def __init__(self, *args, **kwargs):
+        """Serve files from ROOT, not from the folder the script was started in."""
+        super().__init__(*args, directory=str(ROOT), **kwargs)
+
     def end_headers(self):
-        self.send_header("Cache-Control", "no-cache")       # always revalidate; unchanged files still answer 304
+        """Add the caching rule to every answer: always revalidate (unchanged files still answer 304)."""
+        self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
-    def log_message(self, fmt, *args):                       # only report problems
-        if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
+    def log_message(self, fmt, *args):
+        """Only report problems: print a request only if its status starts with 4 or 5."""
+        # For a finished request the arguments are (request line, status, size).
+        if len(args) > 1:
+            status = str(args[1])
+        else:
+            status = ""
+        if status.startswith(("4", "5")):
             super().log_message(fmt, *args)
 
 
 def port_in_use(port: int) -> bool:
-    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+    """Is any server already answering on this port, on either localhost address?"""
+    for family, host in LOCALHOST_ADDRESSES:
         try:
-            with socket.socket(family, socket.SOCK_STREAM) as s:
-                s.settimeout(0.3)
-                if s.connect_ex((host, port)) == 0:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                probe.settimeout(PORT_PROBE_SECONDS)
+                # connect_ex returns 0 when something accepted the connection
+                if probe.connect_ex((host, port)) == 0:
                     return True
         except OSError:
             pass
@@ -43,15 +60,15 @@ def port_in_use(port: int) -> bool:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8000)
-    args = ap.parse_args()
+    """Read the port, refuse to start if it is taken, then serve until stopped."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
     if port_in_use(args.port):
         raise SystemExit(f"Port {args.port} is already in use (another server is running). Stop it first, or pass --port.")
-    handler = functools.partial(Handler, directory=str(ROOT))
-    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler) as httpd:
+    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"NeuroScape (recorded examples only): http://127.0.0.1:{args.port}")
-        httpd.serve_forever()
+        server.serve_forever()
 
 
 if __name__ == "__main__":
