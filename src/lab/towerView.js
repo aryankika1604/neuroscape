@@ -142,8 +142,9 @@ export class TowerView {
     this._meterKey = '';
     this._whole = -1;               // the whole floor the read-outs were last written for
     this._drawerKey = '';
-    this._wheel = { acc: 0, last: 0, locked: false };      // see _onWheel
+    this._wheel = { sum: 0, lastTime: 0, locked: false };      // see _onWheel
     this._refitTimer = 0;
+    this._typed = '';               // what was typed into the text row, kept while the strip is written again
 
     this._findElements();
     this._listen();
@@ -181,8 +182,15 @@ export class TowerView {
     window.addEventListener('resize', () => this._refitSoon());
   }
 
-  get trace() { return this.lab.trace; }
-  get floor() { return Math.round(this.floorTarget); }
+  /** The trace that is shown: everything recorded from one run of the model (see trace.js). */
+  get trace() {
+    return this.lab.trace;
+  }
+
+  /** The whole floor we are on, or going to. */
+  get floor() {
+    return Math.round(this.floorTarget);
+  }
 
   // ------------------------------------------------------------ show / hide
 
@@ -464,25 +472,43 @@ export class TowerView {
   // -------------------------------------------------------------- selection
 
   /**
-   * hit: { token, layer } from a click on a word (also opens the drawer), a plain token
-   * index, or -1 / null for "nothing" (closes the drawer; the selection itself stays, because
-   * the attention shown on every floor belongs to it).
+   * hit: { token, layer } from a click on a word (also opens the drawer), { line } from a
+   * click on an attention line, a plain token index, or -1 / null for "nothing" (closes the
+   * drawer; the selection itself stays, because the attention shown on every floor belongs
+   * to it).
    */
   select(hit) {
     this._drawerKey = '';
-    if (hit === null || hit === undefined || hit === -1) { this.drawerOpen = false; return; }
-    if (hit.line !== undefined) { this._chooseLine(hit.line); return; }
-    const token = typeof hit === 'number' ? hit : hit.token;
-    if (!this.scene.shown(token)) {                            // it lives in a sentence that is not shown: make that the second row
+    if (hit === null || hit === undefined || hit === -1) {
+      this.drawerOpen = false;
+      return;
+    }
+    if (hit.line !== undefined) {
+      this._chooseLine(hit.line);
+      return;
+    }
+    const isClick = typeof hit !== 'number';
+    const token = isClick ? hit.token : hit;
+    if (!this.scene.shown(token)) {
+      // It lives in a sentence that is not shown: make that the second row. The token is
+      // selected first, because setCompare writes the labels again for the selected token.
       this.scene.selected = token;
       this.setCompare(true, this.trace.tokens[token].sentence);
     }
     this.scene.selected = token;
-    for (const w of this.words) w.cls = w.token === token ? `${w.base} sel` : w.base;
-    if (typeof hit !== 'number') {
+    this._markSelectedWord(token);
+    if (isClick) {
       this.stopStory();
       this.drawerOpen = true;
       if (hit.layer !== this.floor) this.setFloor(hit.layer);
+    }
+  }
+
+  /** Give the selected word of the sentence under the tower its "selected" style. */
+  _markSelectedWord(token) {
+    for (const word of this.words) {
+      if (word.token === token) word.cls = `${word.base} sel`;
+      else word.cls = word.base;
     }
   }
 
@@ -561,40 +587,61 @@ export class TowerView {
 
   /** Esc: stop the story, else close the drawer or the text row. False if there was nothing to do. */
   escape() {
-    if (this.story) { this.stopStory(); return true; }
-    if (this.lineChoice) { this._clearLine(); return true; }
-    if (this.textOpen) { this.textOpen = false; this.render(); return true; }
-    if (this.drawerOpen) { this.select(-1); return true; }
+    if (this.story) {
+      this.stopStory();
+      return true;
+    }
+    if (this.lineChoice) {
+      this._clearLine();
+      return true;
+    }
+    if (this.textOpen) {
+      this.textOpen = false;
+      this.render();
+      return true;
+    }
+    if (this.drawerOpen) {
+      this.select(-1);
+      return true;
+    }
     return false;
   }
 
   /** Show the row where a sentence can be typed and run through the model (local server only). */
   openText() {
-    if (!this.lab.server) { toast('Typing your own sentence needs the local server: cd pipeline && uv run python llm_server.py', 6000); return; }
+    if (!this.lab.server) {
+      toast('Typing your own sentence needs the local server: cd pipeline && uv run python llm_server.py', SERVER_TOAST);
+      return;
+    }
     this.textOpen = true;
     this.render();
     this.el.querySelector('#tw-text')?.focus();
   }
 
   /** Which attention head is shown: 0-based, or -1 for the mean of all heads. */
-  setHead(h) {
+  setHead(head) {
     if (!this.trace) return;
-    this.scene.head = Math.min(this.trace.H - 1, Math.max(-1, h));
+    this.scene.head = Math.min(this.trace.H - 1, Math.max(-1, head));
     this._drawerKey = '';
     const list = document.getElementById('tw-head');
     if (list) list.value = String(this.scene.head);
   }
 
-  /** Select the neighbouring token in the same sentence. */
-  stepToken(d) {
-    const tr = this.trace, t = tr.tokens[this.scene.selected];
-    if (!t) return;
-    const s = tr.sentence(t.sentence);
-    this.select(s.start + Math.min(s.tokens.length - 1, Math.max(0, t.pos + d)));
+  /** Select the neighbouring token in the same sentence: one to the right (1) or to the left (-1). */
+  stepToken(step) {
+    const trace = this.trace;
+    const token = trace.tokens[this.scene.selected];
+    if (!token) return;
+    const sentence = trace.sentence(token.sentence);
+    const lastPosition = sentence.tokens.length - 1;
+    const position = Math.min(lastPosition, Math.max(0, token.pos + step));
+    this.select(sentence.start + position);
   }
 
+  /** The pointer is over `hit` (what pick returned, or null): mark the word and change the cursor. */
   hover(hit) {
-    this.scene.hovered = hit && hit.line === undefined ? hit : null;
+    const isWord = hit && hit.line === undefined;
+    this.scene.hovered = isWord ? hit : null;
     this.app.canvas.classList.toggle('pointing', !!hit);
   }
 
@@ -646,10 +693,10 @@ export class TowerView {
    * Clicking an attention line picks the head behind it. An averaged line is 16 heads at
    * once, so the head that carries most of it is chosen and the view switches to that head.
    */
-  _chooseLine(k) {
+  _chooseLine(lineNumber) {
     const trace = this.trace;
     const scene = this.scene;
-    const line = scene.lineList[k];
+    const line = scene.lineList[lineNumber];
     if (!line) return;
     this.stopStory();
     const layer = this.floor;
@@ -667,6 +714,7 @@ export class TowerView {
     this.render();
   }
 
+  /** Forget the attention line that was clicked. */
   _clearLine() {
     if (!this.lineChoice) return;
     this.lineChoice = null;
@@ -712,55 +760,133 @@ export class TowerView {
     if (!onOwnButton) this.stopStory();
   }
 
-  _usable(e) {
-    return this.visible && this.lab.active && this.trace && this.app.rig.mode === 'orbit' && !e.target.matches?.('input, textarea, select');
+  /** True if the tower should react to this key or scroll: it is on screen, and the viewer is not typing. */
+  _usable(event) {
+    if (!this.visible || !this.lab.active || !this.trace) return false;
+    if (this.app.rig.mode !== 'orbit') return false;
+    const typing = event.target.matches?.('input, textarea, select');
+    return !typing;
   }
 
-  _onWheel(e) {
-    if (!this._usable(e) || e.target !== this.app.canvas || e.ctrlKey || e.metaKey) return;
-    e.preventDefault();
-    e.stopPropagation();
+  /** Scrolling over the picture moves one floor: up when scrolling up. */
+  _onWheel(event) {
+    if (!this._usable(event)) return;
+    if (event.target !== this.app.canvas || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
     this.stopStory();                                          // the viewer has taken over
-    const w = this._wheel, now = performance.now();
-    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    if (Math.abs(dy) >= 50) {                                  // a mouse wheel notch: one floor each
-      if (now - w.last > 60) this.stepFloor(dy < 0 ? 1 : -1);
-      w.last = now;
-      return;
-    }
-    // A trackpad swipe arrives as many small deltas followed by inertia. Add them up and
-    // move exactly one floor per swipe; a pause ends the swipe.
-    if (now - w.last > 180) { w.acc = 0; w.locked = false; }
-    w.last = now;
-    if (w.locked) return;
-    w.acc += dy;
-    if (Math.abs(w.acc) >= 24) { this.stepFloor(w.acc < 0 ? 1 : -1); w.locked = true; }
+    const now = performance.now();
+    let pixels = event.deltaY;
+    if (event.deltaMode === 1) pixels = event.deltaY * WHEEL_LINE;      // this wheel reports lines
+    if (Math.abs(pixels) >= WHEEL_NOTCH) this._wheelNotch(pixels, now);
+    else this._wheelSwipe(pixels, now);
   }
 
-  _onKey(e) {
-    if (!this._usable(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-    const onButton = (e.key === ' ' || e.key === 'Enter') && e.target.matches?.('button');    // the focused button acts on it itself
-    if (this.story && !QUIET_KEYS.includes(e.key) && !onButton) {           // any key hands control to the viewer
-      const riding = !this.story.done;
+  /** A notch of a mouse wheel: one floor each, unless it follows the last one too closely. */
+  _wheelNotch(pixels, now) {
+    const wheel = this._wheel;
+    if (now - wheel.lastTime > WHEEL_NOTCH_GAP) this.stepFloor(floorStepOf(pixels));
+    wheel.lastTime = now;
+  }
+
+  /**
+   * A trackpad swipe arrives as many small steps, followed by more that fade out. They are
+   * added up, and the swipe moves exactly one floor; after that it is locked until a pause
+   * ends it.
+   */
+  _wheelSwipe(pixels, now) {
+    const wheel = this._wheel;
+    if (now - wheel.lastTime > SWIPE_PAUSE) {                  // a pause: a new swipe begins
+      wheel.sum = 0;
+      wheel.locked = false;
+    }
+    wheel.lastTime = now;
+    if (wheel.locked) return;
+    wheel.sum += pixels;
+    if (Math.abs(wheel.sum) >= SWIPE_STEP) {
+      this.stepFloor(floorStepOf(wheel.sum));
+      wheel.locked = true;
+    }
+  }
+
+  /** A key was pressed: first it may end the story ride, then it does its own work. */
+  _onKey(event) {
+    if (!this._usable(event) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (this.story && this._keyEndsStory(event)) {             // any key hands control to the viewer
+      const wasRiding = !this.story.done;
       this.stopStory();
-      if (riding && e.key === ' ') { e.preventDefault(); return; }      // Space was Pause
+      if (wasRiding && event.key === ' ') {                    // Space was Pause
+        event.preventDefault();
+        return;
+      }
     }
-    switch (e.key) {
-      case 'ArrowUp': this.stepFloor(1); break;
-      case 'ArrowDown': this.stepFloor(-1); break;
-      case 'ArrowRight': this.stepToken(1); break;
-      case 'ArrowLeft': this.stepToken(-1); break;
-      case 'Home': this.setFloor(0); break;
-      case 'End': this.setFloor(this.trace.L); break;
-      case ' ': if (e.target.matches?.('button')) return; this.play(); break;   // a focused button handles Space itself
-      case 'o': case 'O': this.overview(); break;
-      case ']': this.setHead(this.scene.head + 1); break;
-      case '[': this.setHead(this.scene.head - 1); break;
-      case 'c': case 'C': this.stopStory(); this.setCompare(!this.compare); break;
-      case 'Delete': case 'Backspace': if (!this.lineChoice) return; this.removeHead(); break;
-      default: return;
+    const used = this._moveKey(event) || this._commandKey(event);
+    if (used) event.preventDefault();
+  }
+
+  /** Does this key end the story? Not the quiet keys, and not Space or Enter on a focused button (the button acts on it itself). */
+  _keyEndsStory(event) {
+    if (QUIET_KEYS.includes(event.key)) return false;
+    const pressesButton = (event.key === ' ' || event.key === 'Enter') && event.target.matches?.('button');
+    return !pressesButton;
+  }
+
+  /** The keys that move: the arrows, Home and End. Returns false for any other key. */
+  _moveKey(event) {
+    switch (event.key) {
+      case 'ArrowUp':
+        this.stepFloor(1);
+        return true;
+      case 'ArrowDown':
+        this.stepFloor(-1);
+        return true;
+      case 'ArrowRight':
+        this.stepToken(1);
+        return true;
+      case 'ArrowLeft':
+        this.stepToken(-1);
+        return true;
+      case 'Home':
+        this.setFloor(0);
+        return true;
+      case 'End':
+        this.setFloor(this.trace.L);
+        return true;
+      default:
+        return false;
     }
-    e.preventDefault();
+  }
+
+  /** The other keys: play, the whole tower, the attention head, a second row, removing a head. Returns false if the key means nothing here. */
+  _commandKey(event) {
+    switch (event.key) {
+      case ' ':
+        if (event.target.matches?.('button')) return false;    // a focused button handles Space itself
+        this.play();
+        return true;
+      case 'o':
+      case 'O':
+        this.overview();
+        return true;
+      case ']':
+        this.setHead(this.scene.head + 1);
+        return true;
+      case '[':
+        this.setHead(this.scene.head - 1);
+        return true;
+      case 'c':
+      case 'C':
+        this.stopStory();
+        this.setCompare(!this.compare);
+        return true;
+      case 'Delete':
+      case 'Backspace':
+        if (!this.lineChoice) return false;
+        this.removeHead();
+        return true;
+      default:
+        return false;
+    }
   }
 
   // ----------------------------------------------------------------- labels
@@ -1348,4 +1474,10 @@ function pictureBox(min, max, target, back, right, up, distance, tanHalfLens, as
     }
   }
   return box;
+}
+
+/** Which way a scroll goes: scrolling up (a negative number) is one floor up, scrolling down one floor down. */
+function floorStepOf(scrolled) {
+  if (scrolled < 0) return 1;
+  return -1;
 }
