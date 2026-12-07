@@ -197,3 +197,15 @@ Every number below comes from running the real model; none is made up.
 - Nothing on the main screen is given in degrees any more, and there are no notes about how values are scaled. The side panel shows "Changed on this floor" as a bar instead of an angle. The bar is the same value that sets the tile's brightness.
 - The cautions that used to be in the legend (gliding between floors is only animation; attention shows where a word looks, not why) are still in the "?" sheet, and the answer card still says that only the top floor is the model's real answer.
 - No data changed in this step, so there is no new data check; the browser tests check the new controls and labels.
+
+## Second round, step 8: the ten-second test
+
+- New test file: `tools/tests/e2e_ten_seconds.mjs`. It opens the page in a real Chrome and then does nothing: no click, no key, no scroll.
+- Every quarter of a second it looks at the page and writes down when three things first appear.
+- The question: "What word comes next?".
+- The sentence: "The capital of Japan is", one tile per word, every tile inside the window.
+- The final guess: "Tokyo" on the answer card. The test reads the model's real answer (its top guess on the top floor) from the trace and compares the card with it.
+- All three must be on screen together, with the ride stopped, less than 10 seconds after the page starts to load. On this machine it takes about 6.6 seconds.
+- The ride stops on floor 24, where "Tokyo" first becomes the top guess and stays. So the card shows floor 24's real number (70%), not the top floor's (47%). The caption under it says the guess stays to the top; the test checks that too.
+- The test works with the plain static server, so it also covers the GitHub Pages version.
+- It is part of `npm test`.
