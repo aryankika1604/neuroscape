@@ -184,3 +184,16 @@ Every number below comes from running the real model; none is made up.
 - Each row has its own small answer card with the top guess only.
 - The view after removing a head uses the same two rows: the changed run in front, the untouched run faint behind it, with a meter for every word.
 - On the whole tower the two towers stand one behind the other, joined by a bridge on every floor. Its thickness is the same number.
+
+## Second round, step 7: fewer controls, labels where things are
+
+- The strip at the bottom now has only what a first-time viewer needs: the example, floor down, floor up, and Play.
+- Whole tower, Compare, the attention head list and "Remove a head" moved into the "More" menu at the top right, under the heading "This example". The keys still work (O, C, [ and ], Delete).
+- The legend box in the corner is gone. Instead, short labels sit next to the thing they explain.
+- In front of the floor: "Brighter, higher tile = the word changed more on this floor", and when a word is selected, "Amber = the words 'is' looks at".
+- On the whole tower the same line reads "Brighter ball, thicker line = the word changed more on that floor", next to the top floor.
+- Under the floor ruler: "● top guess changes", which explains the small dots beside some floor numbers.
+- After a head is removed, the two rows are named "after" (front) and "before" (back).
+- Nothing on the main screen is given in degrees any more, and there are no notes about how values are scaled. The side panel shows "Changed on this floor" as a bar instead of an angle. The bar is the same value that sets the tile's brightness.
+- The cautions that used to be in the legend (gliding between floors is only animation; attention shows where a word looks, not why) are still in the "?" sheet, and the answer card still says that only the top floor is the model's real answer.
+- No data changed in this step, so there is no new data check; the browser tests check the new controls and labels.

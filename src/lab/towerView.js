@@ -1,7 +1,8 @@
 // Controller for the tower view of the LLM Lab: camera poses, floor travel, input,
 // the layer ruler, the sentence written along the bottom, the answer card at the end of
-// the sentence, the legend, the token drawer, the story ride (which also plays by itself
-// on a first visit), removing an attention head and the control strip.
+// the sentence, the short labels that say what things mean, the token drawer, the story
+// ride (which also plays by itself on a first visit), removing an attention head, the
+// control strip and the tower's part of the More menu.
 // The 3D objects themselves are in tower.js.
 
 import * as THREE from 'three';
@@ -9,7 +10,7 @@ import { bus, escapeHtml as esc } from '../core/state.js';
 import { Picker } from '../interact/picker.js';
 import { toast } from '../ui/chrome.js';
 import { plainToken, showToken } from './trace.js';
-import { TowerScene, DY, DEPTH, TEXT, ATTENTION_MIN } from './tower.js';
+import { TowerScene, DY, DEPTH, TEXT } from './tower.js';
 import { TILE_HEIGHT } from './tiles.js';
 import { AnswerCards, guessWord, percent, screenPoint } from './card.js';
 import { AlikeMeters } from './meters.js';
@@ -34,6 +35,13 @@ const SHARE_TEXT = 1.25;          // height of that text, world units
 const SHARE_FRONT = 1.5;          // how far in front of the tile it is written
 const NOTE_FRONT = DEPTH / 2 + 0.6;       // the note about the first word sits just in front of the floor's edge
 const LINE_PICK_PIXELS = 9;       // a click this close to an attention line counts as a click on it
+// Short labels that sit where the thing they explain is.
+const HINT_TEXT = 1.0;            // height of a row's name, world units (kept between 11 and 13 pixels)
+const ROW_HINT_LEFT = 8;          // the name of a row is centred this far left of the floor's left end
+const KEY_FRONT = DEPTH / 2 + 0.6;        // the lines about brightness and amber sit just in front of the floor's edge
+const KEY_LEFT_OF_TOWER = 4;      // on the whole tower the line ends this far left of the top floor
+const KEY_CLOSE_UP = 'Brighter, higher tile = the word changed more on this floor';
+const KEY_WHOLE_TOWER = 'Brighter ball, thicker line = the word changed more on that floor';
 // The story ride. A caption appears when its floor is reached and is held for a moment;
 // then the floor glides to the next step's floor. This is animation only: no value is
 // interpolated, and every caption is checked against the model in pipeline/build_llm.py.
@@ -71,6 +79,7 @@ export class TowerView {
     this.lineChoice = null;         // { from, layer, head, share, sentence }: the attention line that was clicked
     this.shares = [];               // label entries: the exact attention percentage in front of each lit tile
     this._attentionSeen = -1;       // the scene's attentionVersion these labels were made for
+    this.hints = [];                // label entries: the names of the two rows after a head was removed
     this.cards = new AnswerCards(document.getElementById('cards'), this.app.camera, this.app.canvas);
     this._cardKey = '';
     this.meters = new AlikeMeters(document.getElementById('cards'), this.app.camera, this.app.canvas);
@@ -81,7 +90,8 @@ export class TowerView {
 
     this.el = document.getElementById('context');
     this.panel = document.getElementById('panel');
-    this.legend = document.getElementById('twlegend');
+    this.moreSection = document.getElementById('more-tower');
+    this.floorKey = document.getElementById('floor-key');
     this.caption = document.getElementById('caption');
     this.question = document.getElementById('question');
     this.firstNote = document.getElementById('first-note');
@@ -121,10 +131,10 @@ export class TowerView {
     this.visible = on;
     this.scene.group.visible = on && !!this.trace;
     this.ruler.hidden = !on || !this.trace;
-    this.legend.hidden = true;
+    this.moreSection.hidden = !on || !this.trace;
     this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
     this._question();
-    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); this.meters.clear(); this.firstNote.hidden = true; return; }
+    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); this.meters.clear(); this.firstNote.hidden = true; this.floorKey.hidden = true; return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
   }
@@ -331,7 +341,6 @@ export class TowerView {
       this.drawerOpen = true;
       if (hit.layer !== this.floor) this.setFloor(hit.layer);
     }
-    this._legend();
   }
 
   // ------------------------------------------------------------------ story
@@ -429,9 +438,8 @@ export class TowerView {
     if (!this.trace) return;
     this.scene.head = Math.min(this.trace.H - 1, Math.max(-1, h));
     this._drawerKey = '';
-    const sel = this.el.querySelector('#tw-head');
-    if (sel) sel.value = String(this.scene.head);
-    this._legend();
+    const list = document.getElementById('tw-head');
+    if (list) list.value = String(this.scene.head);
   }
 
   /** Select the neighbouring token in the same sentence. */
@@ -618,9 +626,73 @@ export class TowerView {
     this._cardKey = '';
   }
 
-  /** Hand the label system everything the tower writes: the sentence and the attention percentages. */
+  /** Hand the label system everything the tower writes: the sentence, the attention percentages and the hints. */
   _setLabels() {
-    this.app.labels.set('tags', [...this.words, ...this.shares]);
+    this.app.labels.set('tags', [...this.words, ...this.shares, ...this.hints]);
+  }
+
+  // ------------------------------------------------------------------ hints
+
+  /**
+   * After a head was removed, each of the two rows gets a short name, written to the left
+   * of its first word: "after" for the new run, "before" for the untouched one.
+   */
+  _makeHints() {
+    const ghost = this.scene.ghost;
+    this.hints = [];
+    if (ghost) {
+      this.hints.push(this._rowHint(0, 'after'));
+      this.hints.push(this._rowHint(ghost.sentence, 'before'));
+    }
+    this._setLabels();
+  }
+
+  /** One label entry that names a row. */
+  _rowHint(sentence, text) {
+    return { cls: 'twr-hint', center: true, size: HINT_TEXT, minPx: 11, maxPx: 13, pos: [0, 0, 0], hide: true, sentence, text };
+  }
+
+  /** Keep the names of the rows beside their rows. They are only shown close up. */
+  _placeHints() {
+    const scene = this.scene;
+    for (const hint of this.hints) {
+      hint.hide = !scene.tilesOn;
+      const firstWord = this.trace.at(hint.sentence, 0);
+      scene.position(firstWord, scene.floor, tmp);
+      hint.pos[0] = scene.x0 - ROW_HINT_LEFT;
+      hint.pos[1] = tmp.y + TILE_HEIGHT / 2;
+      hint.pos[2] = tmp.z;
+    }
+  }
+
+  /**
+   * Two short lines that say what brightness and amber mean. Close up they sit in front
+   * of the floor, at its right end; on the whole tower only the first line is shown,
+   * to the left of the top floor. The right edge of the text is at the anchor point.
+   */
+  _updateFloorKey() {
+    const scene = this.scene;
+    const key = this.floorKey;
+    const frontRow = scene.towers[0];
+    tmp.set(scene.x0 + scene.span, scene.floor * DY, scene.towerZ[frontRow] + KEY_FRONT);
+    if (!scene.tilesOn) tmp.set(scene.x0 - KEY_LEFT_OF_TOWER, this.trace.L * DY, scene.towerZ[frontRow]);
+    const point = screenPoint(tmp, this.app.camera, this.app.canvas);
+    if (!point) {
+      key.hidden = true;
+      return;
+    }
+    let html = scene.tilesOn ? KEY_CLOSE_UP : KEY_WHOLE_TOWER;
+    const somethingLit = scene.tilesOn && scene.selected >= 0 && scene.litWords().length > 0;
+    if (somethingLit) {
+      const word = esc(plainToken(this.trace.tokens[scene.selected].text));
+      html += `<br><b>Amber</b> = the words “${word}” looks at`;
+    }
+    if (key.dataset.html !== html) {
+      key.dataset.html = html;
+      key.innerHTML = html;
+    }
+    key.style.transform = `translate(${point.x.toFixed(1)}px, ${point.y.toFixed(1)}px) translate(-100%, 0)`;
+    key.hidden = false;
   }
 
   // ----------------------------------------------------- "how alike" meters
@@ -807,14 +879,17 @@ export class TowerView {
     for (const w of this.words) w.hide = sc.tilesOn;           // close up the tiles carry the words
     if (sc.attentionVersion !== this._attentionSeen) {
       this._attentionSeen = sc.attentionVersion;
+      this._makeHints();
       this._makeShareLabels();
     }
     this._placeShareLabels();
+    this._placeHints();
+    this._updateFloorKey();
     this._updateFirstNote();
     if (this.lineChoice && !this._lineChoiceStillShown()) this._clearLine();
 
     const whole = Math.round(sc.floor);
-    if (whole !== this._whole) { this._whole = whole; this._readouts(); this._legend(); }
+    if (whole !== this._whole) { this._whole = whole; this._readouts(); }
     const cardKey = `${whole}|${sc.towers.join()}`;
     if (cardKey !== this._cardKey) { this._cardKey = cardKey; this._fillCards(whole); }
     this._placeCards();
@@ -834,7 +909,7 @@ export class TowerView {
     const tr = this.trace;
     if (!tr) { this.el.innerHTML = '<div class="row muted">Loading the model’s activations…</div>'; this.el.hidden = false; return; }
     const ex = this.lab.index?.examples ?? [];
-    const iv = tr.intervention, recorded = this.lab.recorded();
+    const iv = tr.intervention;
     const pct = (p) => `${Math.round(p * 100)}%`, word = (t) => esc(plainToken(t));
     // one line: what was removed and what it did to the answer, or what the clicked attention line is
     const note = iv
@@ -842,23 +917,16 @@ export class TowerView {
       : this.lineChoice ? `<span>Head ${this.lineChoice.head + 1} carries ${pct(this.lineChoice.share)} of this look</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${this.lineChoice.head + 1}</button>` : '';
     const options = ex.map((e) => `<option value="${esc(e.id)}"${e.id === this.lab.exampleId ? ' selected' : ''}>${esc(e.title)}</option>`).join('')
       + (this.lab.exampleId ? '' : '<option value="" selected>Your text</option>');
+    const playTitle = tr.story.length
+      ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.`
+      : 'Ride from the bottom floor to the top (Space)';
     this.el.innerHTML = `
       <div class="row tower">
         <select id="tw-example" aria-label="Example" title="Recorded runs of the model">${options}</select>
         <button id="tw-down" title="Down one floor (↓ or scroll)" aria-label="Down one floor">▼</button>
         <span class="title" id="tw-floor"></span>
         <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
-        <button id="tw-play" class="primary" title="${tr.story.length ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.` : 'Ride from the bottom floor to the top (Space)'}">Play</button>
-        <button id="tw-whole" title="Show the whole tower (O)">Whole tower</button>
-        <select id="tw-head" aria-label="Attention heads" title="Which of the ${tr.H} attention heads the amber highlighting shows ([ and ] step through them)">
-          <option value="-1">Average of ${tr.H} heads</option>
-          ${Array.from({ length: tr.H }, (_, h) => `<option value="${h}">Head ${h + 1}</option>`).join('')}
-        </select>
-        <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 && !iv ? '' : 'disabled'} title="Put a second sentence of this example behind the first, as a second row, and show how alike the words they share are (C).">Compare</button>
-        ${recorded.length ? `<select id="tw-cut" aria-label="Remove an attention head" title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an amber line, then press Delete.">
-          <option value="">Remove a head…</option>
-          ${recorded.map((r, k) => `<option value="${k}"${iv && iv.layer === r.layer && iv.head === r.head ? ' selected' : ''}>Floor ${r.layer} · head ${r.head + 1} · ${esc(r.why)}</option>`).join('')}
-        </select>` : ''}
+        <button id="tw-play" class="primary" title="${playTitle}">Play</button>
       </div>
       ${note ? `<div class="row tower note">${note}</div>` : ''}
       ${this.textOpen ? `<div class="row tower">
@@ -872,11 +940,6 @@ export class TowerView {
     $('#tw-down').addEventListener('click', () => this.stepFloor(-1));
     $('#tw-up').addEventListener('click', () => this.stepFloor(1));
     $('#tw-play').addEventListener('click', () => this.play());
-    $('#tw-whole').addEventListener('click', () => this.overview());
-    $('#tw-cut')?.addEventListener('change', (e) => {
-      const r = recorded[Number(e.target.value)];
-      if (e.target.value === '') this.lab.resetIntervention(); else if (r) this.removeHead(r.layer, r.head, 0);    // recordings are of the first sentence
-    });
     $('#tw-reset')?.addEventListener('click', () => this.lab.resetIntervention());
     $('#tw-remove')?.addEventListener('click', () => this.removeHead());
     if (this.textOpen) {
@@ -890,16 +953,59 @@ export class TowerView {
         this.lab.runCustom(lines.slice(0, this.lab.server?.maxSentences ?? 4));
       });
     }
-    $('#tw-compare').addEventListener('click', () => { this.stopStory(); this.setCompare(!this.compare); });
-    $('#tw-head').value = String(this.scene.head);
-    $('#tw-head').addEventListener('change', (e) => this.setHead(Number(e.target.value)));
+    this._renderMore();
 
     // the ruler: one mark per floor, the top floor at the top
     this.ruler.innerHTML = this._rulerHtml();
     this.ruler.hidden = false;
     this._whole = -1;
     this._drawerKey = '';
-    this._legend();
+  }
+
+  /**
+   * The tower's part of the More menu: the whole tower, a second sentence, which attention
+   * head is shown, and running the model again without one head.
+   */
+  _renderMore() {
+    const trace = this.trace;
+    const removal = trace.intervention;
+    const recorded = this.lab.recorded();
+    const canCompare = trace.meta.sentences.length > 1 && !removal;
+
+    let headOptions = `<option value="-1">Average of ${trace.H} heads</option>`;
+    for (let head = 0; head < trace.H; head++) {
+      headOptions += `<option value="${head}">Head ${head + 1}</option>`;
+    }
+    let removeList = '';
+    if (recorded.length > 0) {
+      let removeOptions = '<option value="">None</option>';
+      for (let k = 0; k < recorded.length; k++) {
+        const record = recorded[k];
+        const isCurrent = removal && removal.layer === record.layer && removal.head === record.head;
+        removeOptions += `<option value="${k}"${isCurrent ? ' selected' : ''}>Floor ${record.layer} · head ${record.head + 1} · ${esc(record.why)}</option>`;
+      }
+      removeList = `<label title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an amber line, then press Delete.">Remove a head
+        <select id="tw-cut" aria-label="Remove an attention head">${removeOptions}</select></label>`;
+    }
+    this.moreSection.innerHTML = `
+      <div class="more-head">This example</div>
+      <button id="tw-whole" role="menuitem" title="Show every floor at once (O)">Whole tower</button>
+      <button id="tw-compare" role="menuitem" class="${this.compare ? 'active' : ''}"${canCompare ? '' : ' disabled'} title="Put a second sentence of this example behind the first, as a second row, and show how alike the words they share are (C)">Compare two sentences</button>
+      <label title="Which of the ${trace.H} attention heads the amber highlighting shows ([ and ] step through them)">Attention head
+        <select id="tw-head" aria-label="Attention head">${headOptions}</select></label>
+      ${removeList}`;
+    this.moreSection.hidden = false;
+
+    const find = (id) => this.moreSection.querySelector(id);
+    find('#tw-whole').addEventListener('click', () => this.overview());
+    find('#tw-compare').addEventListener('click', () => { this.stopStory(); this.setCompare(!this.compare); });
+    find('#tw-head').value = String(this.scene.head);
+    find('#tw-head').addEventListener('change', (e) => this.setHead(Number(e.target.value)));
+    find('#tw-cut')?.addEventListener('change', (e) => {
+      const record = recorded[Number(e.target.value)];
+      if (e.target.value === '') this.lab.resetIntervention();
+      else if (record) this.removeHead(record.layer, record.head, 0);       // recordings are of the first sentence
+    });
   }
 
   /** The ruler: one button per floor, the top floor first. A dot marks a floor where the top guess changes. */
@@ -918,32 +1024,11 @@ export class TowerView {
       }
       html += `<button data-f="${layer}"${cls} title="${title}">${layer}</button>`;
     }
+    if (changes.length > 0) html += '<span class="cap key">● top guess changes</span>';
     return html;
   }
 
   _headName() { return this.scene.head < 0 ? `average of ${this.trace.H} heads` : `head ${this.scene.head + 1}`; }
-
-  /** The small legend: one short line per visual channel, with the scale's real numbers. */
-  _legend() {
-    const tr = this.trace, sc = this.scene;
-    if (!this.visible || !tr) { this.legend.hidden = true; return; }
-    const c = tr.meta.change, whole = Math.round(sc.floor);
-    const scaleTop = Math.round(tr.turnScale);
-    const word = sc.selected >= 0 ? plainToken(tr.tokens[sc.selected].text) : '';
-    const arcs = whole === 0 ? 'Floor 0 is the input: no attention yet'
-      : `Amber = where “${esc(word)}” looks, not why · ${this._headName()}`;
-    const first = c.scaleExcludesFirst
-      ? `<div class="row dim" title="The first token of a sentence is a known outlier in this model: its length explodes after a few layers and its direction then stops changing. It is drawn with its true values, but it is left out when the scale is chosen.">First word: not used to set the scale${c.firstStill ? ` · still on floors ${c.firstStill[0]}–${c.firstStill[1]}` : ''}</div>` : '';
-    this.legend.innerHTML = `
-      <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two. The scale runs from 0° (unchanged) to ${scaleTop}°, the largest turn on floors 2 and up in this example. Floor 1 turns more than that (${c.floor1Deg[0]}–${c.floor1Deg[1]}°) and is drawn at full."><span class="sw glow"></span><span>Bright, lifted, thick = word changed · 0°–${scaleTop}°</span></div>
-      <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word and to itself. The percentages are exact. How amber a tile is, is relative to the strongest word other than the first; shares under ${ATTENTION_MIN * 100}% are not shown. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
-      ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Meter = same word in two sentences · how alike</span></div>` : ''}
-      ${tr.intervention ? '<div class="row" title="One attention head has been switched off at one floor and the model run again from there. The bright tower is the changed run. Behind it, from that floor up, stands a faint copy of the untouched run. A bridge joins each word to its copy: thick means the removal barely changed that state, thin means it changed it a lot (cosine similarity in 1,024 dimensions)."><span class="sw ghost"></span><span>Faint = before the head was removed · bridge = still alike</span></div>' : ''}
-      ${first}
-      <div class="row dim" title="The model computes whole layers only. The glide of the camera and of the highlight between two floors is animation for the eye; no value is ever interpolated.">Gliding between floors is animation only</div>`;
-    this.legend.hidden = false;
-    this.legend.style.bottom = `${(document.getElementById('dock')?.offsetHeight ?? 76) + 12}px`;      // sits just above the strip, however tall it is
-  }
 
   /** Details of the selected token on the current floor. Numbers and short labels only. */
   _drawer() {
@@ -975,11 +1060,17 @@ export class TowerView {
         <span class="where">sentence ${t.sentence + 1}</span>${spark(j)}<span class="s">${tr.cos(layer, i, j).toFixed(2)}</span></div>`;
     }).join('');
 
-    const turned = layer > 0 ? ` · turned ${tr.turn(layer, i).toFixed(0)}°` : '';
+    // how much this word changed on its way up to this floor, as a bar (the same value as the tile's brightness)
+    let changed = '';
+    if (layer > 0) {
+      changed = `<h3 title="How much this word’s internal state changed between the floor below and this one. The bar is full for the biggest change on floors 2 and up.">Changed on this floor</h3>
+        <div class="nb static change" style="color:${color}"><span class="dot"></span><span class="l">since the floor below</span><span class="s"></span>${bar(tr.changeShare(layer, i))}</div>`;
+    }
     this.panel.innerHTML = `
       <button class="x" aria-label="Close">×</button>
       <h2>${esc(plainToken(tok.text))}</h2>
-      <div class="cat"><span class="dot" style="color:${color}"></span>sentence ${tok.sentence + 1} · word ${tok.pos + 1} of ${sent.tokens.length} · floor ${layer}${turned}</div>
+      <div class="cat"><span class="dot" style="color:${color}"></span>sentence ${tok.sentence + 1} · word ${tok.pos + 1} of ${sent.tokens.length} · floor ${layer}</div>
+      ${changed}
       <h3 title="The model’s read-out applied to this token on this floor: its five most likely next words.">Next-word guess</h3>
       ${guesses}
       <div class="note">${layer === tr.L ? 'Top floor: the model’s real output' : 'Rough on early floors'}</div>

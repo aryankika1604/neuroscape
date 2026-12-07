@@ -29,7 +29,10 @@ export function initChrome(app, tour) {
   const openMore = (on) => { more.hidden = !on; moreBtn.setAttribute('aria-expanded', String(on)); };
   moreBtn.addEventListener('click', (e) => { e.stopPropagation(); openMore(more.hidden); });
   window.addEventListener('pointerdown', (e) => { if (!more.hidden && !e.target.closest('#more-wrap')) openMore(false); });
-  more.addEventListener('click', () => openMore(false));
+  // The menu closes when one of its buttons is pressed or one of its lists is changed
+  // (a click that only opens a list must leave it open).
+  more.addEventListener('click', (e) => { if (e.target.closest('button')) openMore(false); });
+  more.addEventListener('change', () => openMore(false));
 
   document.querySelectorAll('#tabs [data-mode], #modes [data-mode], #more [data-mode]').forEach((b) =>
     b.addEventListener('click', () => { if (b.dataset.mode === 'llm') app.lab.setKind('tower'); app.setMode(b.dataset.mode); }));

@@ -26,6 +26,7 @@
   <div id="labels" aria-hidden="true"></div>
   <div id="cards" aria-live="polite"></div>
   <button id="first-note" hidden></button>
+  <div id="floor-key" hidden></div>
   <div id="vignette" aria-hidden="true"></div>
 
   <header id="topbar">
@@ -43,8 +44,10 @@
       <span id="model-chip" class="chip map-only" title="The CLIP text model (about 127 MB) is downloaded once, the first time you run a semantic search, and then cached by your browser. Add ?lite to the address for a 64 MB version that is less exact.">AI model: not loaded</span>
       <button id="btn-upload" class="map-only" title="Add your own image to the map">Add image</button>
       <div id="more-wrap">
-        <button id="btn-more" aria-haspopup="true" aria-expanded="false" title="Other views and tools">More</button>
+        <button id="btn-more" aria-haspopup="true" aria-expanded="false" title="More ways to look at this example, and other views">More</button>
         <div id="more" role="menu" hidden>
+          <div id="more-tower" hidden></div>
+          <div class="more-head">Other views</div>
           <button data-kind="space" role="menuitem" title="LLM Lab, the earlier view: tokens placed by a 3D projection of their states">Space view</button>
           <button id="more-text" role="menuitem" title="Run the model on a sentence you type">Your text</button>
           <button data-mode="fusion" role="menuitem" title="Concept map: blend two concepts and ride the path between them">Fusion</button>
@@ -84,7 +87,6 @@
 
   <aside id="labside" hidden></aside>
   <nav id="ruler" aria-label="Floors of the tower" hidden></nav>
-  <aside id="twlegend" aria-label="What the tower shows" hidden></aside>
   <div id="lenstable" hidden></div>
   <div id="question" role="heading" aria-level="2" hidden></div>
   <div id="caption" hidden></div>
@@ -108,7 +110,7 @@
         <li>The first word of a sentence takes a large share on most floors, so it gets a note (“62% resting on the first word”) and is not lit. Click the note to light it too.</li>
         <li><b>The card</b> at the end of the sentence: the model’s best guess for the next word if it were read out on this floor, with up to two runner-ups. Only the top floor is its real answer. A small mark on the floor ruler shows where the top guess changes.</li>
         <li><b>Two rows</b> (Compare): a second sentence stands behind the first. Where both contain the same word, a meter between the two says how alike the model’s two versions of that word are on this floor, from 0% to 100%. On the whole tower the same number is the thickness of the bridge between them.</li>
-        <li><b>Remove a head</b>: the model is run again with one attention head switched off. The bright tower is the new run; the faint one behind it is the old run. One line gives the answer before and after.</li>
+        <li><b>Remove a head</b>: the model is run again with one attention head switched off. The front row (“after”) is the new run; the row behind it (“before”) is the untouched run. One line gives the answer before and after.</li>
       </ul>
       <p class="small"><b>Keep in mind.</b> Guesses on low floors are rough: the model was only trained to be read at the top. Attention shows where a word looks, not why the model answers as it does. Gliding between floors is animation; the model has no “floor 7.4”. The first word of a sentence behaves oddly in this model and is left out when the glow scale is set.</p>
 
@@ -124,6 +126,7 @@
             <li><kbd>C</kbd> compare, <kbd>[</kbd> <kbd>]</kbd> attention head</li>
             <li><kbd>click</kbd> an amber line, then <kbd>Delete</kbd>: remove that head</li>
             <li><kbd>P</kbd> hide controls and go full screen, <kbd>Esc</kbd> back</li>
+            <li><b>More</b>: the whole tower, a second sentence to compare, one attention head, and runs with a head removed.</li>
           </ul>
         </div>
         <div>

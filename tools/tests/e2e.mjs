@@ -36,7 +36,7 @@ await sleep(4200);
 const endMix = await ev(() => neuroscape.u.mix);
 check('intro morph', midMix > 0 && midMix < 1 && endMix === 1, `${midMix} -> ${endMix}`);
 const tab = await ev(() => ({ mode: document.querySelector('#tabs .active').textContent, lab: document.body.classList.contains('lab'), search: getComputedStyle(document.getElementById('search')).display, tools: getComputedStyle(document.getElementById('modes')).display,
-  toolbar: [...document.querySelectorAll('#modes [data-mode]')].map((b) => b.textContent).join(), more: [...document.querySelectorAll('#more button')].map((b) => b.textContent).join() }));
+  toolbar: [...document.querySelectorAll('#modes [data-mode]')].map((b) => b.textContent).join(), more: [...document.querySelectorAll('#more > button')].map((b) => b.textContent).join() }));
 check('a link to the map opens the "Concept map" tab; Fusion and Lens are under More', tab.mode === 'Concept map' && !tab.lab && tab.search !== 'none' && tab.tools !== 'none' && tab.toolbar === 'Explore,Layers' && tab.more === 'Space view,Your text,Fusion,Lens,Tour', JSON.stringify(tab));
 
 // ---- 2. real click selects the star under the cursor; dblclick travels

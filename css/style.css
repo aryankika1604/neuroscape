@@ -59,7 +59,7 @@ kbd { background: #1b2940; border: 1px solid #34435e; border-radius: 5px; paddin
 /* what belongs to only one of the two tabs */
 body.lab .map-only { display: none !important; }
 /* presentation mode: every control is hidden; the scene, its labels and captions stay */
-body.present #topbar, body.present #dock, body.present #ruler, body.present #twlegend, body.present #panel,
+body.present #topbar, body.present #dock, body.present #ruler, body.present #panel,
 body.present #legend, body.present #labside, body.present #lenstable { display: none !important; }
 body.present #caption { bottom: 46px; }
 .chip { font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 100px; padding: 4px 10px; background: var(--card); white-space: nowrap; }
@@ -235,19 +235,9 @@ body.present #question { top: 22px; }
 #context .row.tower .title { min-width: 104px; text-align: center; font-variant-numeric: tabular-nums; }
 #context select { max-width: 250px; }
 @media (max-width: 900px) { #ruler { left: 4px; } #ruler button { width: 26px; } #context .row.tower { flex-wrap: wrap; } }
-#twlegend { position: fixed; left: 62px; bottom: 88px; width: 398px; display: flex; flex-direction: column; gap: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 11.5px; color: var(--muted); backdrop-filter: blur(10px); z-index: 4; }
-#twlegend .row { display: flex; align-items: center; gap: 9px; line-height: 1.25; cursor: help; }
-#twlegend .row.dim { color: #7f8ea8; font-size: 11.5px; }
-#twlegend .sw { flex: none; width: 34px; height: 10px; border-radius: 5px; }
-#twlegend .sw.glow { background: linear-gradient(90deg, #1b4a47, var(--cyan) 70%, #eafffb); clip-path: polygon(0 35%, 100% 0, 100% 100%, 0 65%); }
-#twlegend .sw.arc { height: 0; border-top: 3px solid #ffb840; border-radius: 0; }
-#twlegend .sw.bridge { height: 6px; background: #dbe6ff; border-radius: 3px; }
-#twlegend .sw.ghost { height: 10px; background: #24524e; }
-#twlegend .sw.guess { height: auto; font: 600 12px ui-monospace, monospace; color: var(--purple); text-align: center; }
 #context .row.tower.note { color: var(--muted); font-size: 12.5px; }
 #context .row.tower.note b { color: var(--text); font-weight: 600; }
 #panel .note { color: #7f8ea8; font-size: 11.5px; margin: 3px 0 2px 6px; }
-@media (max-width: 900px) { #twlegend { display: none; } }
 #context:has(.row.tower) { width: auto; max-width: calc(100vw - 32px); }
 
 /* The answer card at the end of the sentence (tower). */
@@ -293,4 +283,20 @@ body.present #question { top: 22px; }
 .alike-bar i { display: block; height: 100%; border-radius: 3px; background: #dbe6f8; }
 .alike-meter.small { padding: 2px 5px 4px; font-size: 11.5px; }
 .alike-meter.small .alike-bar { height: 4px; margin-top: 2px; }
+
+/* The More menu: a part for the example that is shown, and the other views. */
+#more { min-width: 236px; }
+#more .more-head { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: #6f7f9b; padding: 7px 8px 3px; }
+#more-tower { display: flex; flex-direction: column; gap: 2px; }
+#more-tower[hidden] { display: none; }
+#more-tower label { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px; font-size: 12px; color: var(--muted); }
+#more-tower select { background: #0c1322; border: 1px solid #34435e; border-radius: 8px; padding: 5px 8px; color: var(--text); font: inherit; max-width: 250px; }
+#more button.active { color: var(--cyan); }
+
+/* Short plain labels that sit where the thing they explain is. */
+#labels div.twr-hint { font-size: 16px; padding: 0; margin: 0; color: #c9d6ea; }
+#floor-key { position: fixed; left: 0; top: 0; z-index: 2; max-width: 250px; font-size: 12px; line-height: 1.3; color: #9fb0c9; text-align: right; pointer-events: none; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+#floor-key[hidden] { display: none; }
+#floor-key b { color: #ffb23e; font-weight: 600; }
+#ruler .key { padding: 6px 0 0; letter-spacing: 0; text-transform: none; font-size: 10.5px; line-height: 1.25; width: 34px; overflow: visible; text-align: left; white-space: nowrap; }
 
