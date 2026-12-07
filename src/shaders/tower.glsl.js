@@ -1,7 +1,8 @@
 // Shaders for the LLM Lab's tower view, written by hand.
 //
 //   floor   one translucent plane per layer: faint grid, brighter edge, the current floor
-//           highlighted, far floors faded while the camera is parked at a floor
+//           highlighted. Close up, only the current floor keeps its grid; every other
+//           floor is reduced to a faint outline
 //   token   one lit sphere per token per floor. The lighting is the same Lambert +
 //           Blinn-Phong + Fresnel-rim model as the planet shader, but without its noise
 //           bands: here every visible difference between two spheres has to be data, so
@@ -12,8 +13,8 @@
 //           its front face (the words come from one texture, see lab/tiles.js)
 //
 // uCut = (height, half-range): fragments further than half-range from that height are not
-// drawn at all. When several towers are looked at close up, only the current floor and its
-// neighbours are shown this way. Nothing is ever dimmed by distance: brightness is data.
+// drawn at all. Close up, the lines between floors are limited to the current floor this
+// way. Nothing that shows data is ever dimmed by distance: there, brightness is data.
 
 export const floorVertex = /* glsl */ `
 attribute vec3 aColor;
@@ -23,51 +24,55 @@ varying vec2 vPos;           // position on the floor in world units, from its c
 varying vec2 vSize;
 varying float vFloor;
 varying vec3 vColor;
-varying float vY;
 
 void main() {
   vSize = aInfo.yz;
   vPos = uv * vSize;
   vFloor = aInfo.x;
   vColor = aColor;
-  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
-  vY = world.y;
-  gl_Position = projectionMatrix * viewMatrix * world;
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
 }
 `;
 
 export const floorFragment = /* glsl */ `
 uniform float uCurrent;      // the floor the viewer is on (fractional while travelling)
-uniform float uFocus;        // 0 = overview (all floors equal), 1 = parked at a floor
+uniform float uFocus;        // 0 = whole tower (all floors equal), 1 = parked at a floor
 uniform float uCell;         // grid spacing, world units
 uniform float uOpacity;
-uniform vec2 uCut;
 
 varying vec2 vPos;
 varying vec2 vSize;
 varying float vFloor;
 varying vec3 vColor;
-varying float vY;
 
 void main() {
-  if (abs(vY - uCut.x) > uCut.y) discard;
   // anti-aliased grid lines: distance to the nearest line, measured in pixels
   vec2 cell = vPos / uCell;
-  vec2 g = abs(fract(cell - 0.5) - 0.5) / max(fwidth(cell), vec2(1e-5));
-  float grid = 1.0 - min(min(g.x, g.y), 1.0);
+  vec2 lineDistance = abs(fract(cell - 0.5) - 0.5) / max(fwidth(cell), vec2(1e-5));
+  float grid = 1.0 - min(min(lineDistance.x, lineDistance.y), 1.0);
 
   // edge: distance to the border of the rectangle
-  vec2 e = min(vPos, vSize - vPos);
-  float edge = 1.0 - smoothstep(0.0, 0.3, min(e.x, e.y));
+  vec2 toBorder = min(vPos, vSize - vPos);
+  float edge = 1.0 - smoothstep(0.0, 0.3, min(toBorder.x, toBorder.y));
+  // Far away that border is thinner than a pixel and would break up into dashes, so it
+  // is also drawn at least one and a half pixels wide.
+  vec2 borderPixels = toBorder / max(fwidth(vPos), vec2(1e-5));
+  float thinEdge = 1.0 - smoothstep(0.0, 1.5, min(borderPixels.x, borderPixels.y));
+  edge = max(edge, thinEdge);
 
-  float d = abs(vFloor - uCurrent);
-  float here = 1.0 - smoothstep(0.0, 1.0, d);                    // 1 on the current floor
-  float far = mix(1.0, 1.0 / (1.0 + 0.3 * d * d), uFocus);       // floors far from the viewer fade
+  float floorsAway = abs(vFloor - uCurrent);
+  float here = 1.0 - smoothstep(0.0, 1.0, floorsAway);         // 1 on the current floor, 0 on the others
 
-  float a = (0.03 + 0.07 * grid + 0.4 * edge) * far;
-  a += here * (0.07 + 0.14 * grid + 0.45 * edge);
-  vec3 col = mix(vColor * 0.85, vec3(1.0), here * 0.3);
-  gl_FragColor = vec4(col, a * uOpacity);
+  // A floor that is not the current one: surface, grid and edge on the whole tower,
+  // only a faint edge when the viewer is parked at a floor.
+  float surface = (0.03 + 0.07 * grid) * (1.0 - uFocus);
+  float outline = edge * mix(0.4, 0.16, uFocus);
+  float alpha = surface + outline;
+  // The current floor is drawn in full on top of that.
+  alpha += here * (0.07 + 0.14 * grid + 0.45 * edge);
+
+  vec3 color = mix(vColor * 0.85, vec3(1.0), here * 0.3);
+  gl_FragColor = vec4(color, alpha * uOpacity);
 }
 `;
 

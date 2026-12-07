@@ -91,6 +91,8 @@ check('position is structural: y = floor, x = place in the sentence, z = sentenc
 check('pieces of one word sit together (fish|erman), separate words do not', st.tokens[1] === ' fish' && st.tokens[2] === 'erman' && Math.abs(st.pieceGap) < 1e-5 && st.wordGap > 2, st);
 check('overview shows the whole tower clear of the controls', st.onScreen, st.corners);
 check('default selection is the last token', st.selected === ' bank', st.selected);
+const wholeLook = await ev(() => { const sc = neuroscape.lab.tower.scene; return { focus: sc.floorMaterial.uniforms.uFocus.value, spheres: sc.spheres.visible, columns: sc.columns.mesh.visible, tiles: sc.tiles.group.visible, everyFloor: sc.slab === Infinity }; });
+check('whole tower: every floor is drawn in full, with its spheres and the columns between them', wholeLook.focus < 0.05 && wholeLook.spheres && wholeLook.columns && !wholeLook.tiles && wholeLook.everyFloor, wholeLook);
 await page.screenshot({ path: `${shots}e2e-tower-overview.png` });
 
 // ---- the sentence along the bottom
@@ -113,7 +115,9 @@ check('picking from the overview returns the right (token, layer)', hov && hov.t
 // and close up, where the floor in focus shows word tiles instead of spheres
 const tiles = await ev(() => { const sc = neuroscape.lab.tower.scene, tr = neuroscape.lab.trace;
   return { on: sc.tilesOn, tiles: sc.tiles.group.visible, spheres: sc.spheres.visible, columns: sc.columns.mesh.visible, count: sc.tiles.mesh.count, T: tr.sentence(0).tokens.length,
-    text: sc.tiles.words.map((w) => w.text).join(' '), y: sc.tiles.group.position.y, label: document.getElementById('scene').getAttribute('aria-label') }; });
+    text: sc.tiles.words.map((w) => w.text).join(' '), y: sc.tiles.group.position.y, label: document.getElementById('scene').getAttribute('aria-label'),
+    focus: sc.floorMaterial.uniforms.uFocus.value, slab: sc.slab, guesses: neuroscape.lab.tower.guesses.filter((g) => !g.hide).map((g) => g.layer).join() }; });
+check('close up, only the current floor is drawn in full: the other floors are faint outlines, without guesses', tiles.focus > 0.95 && tiles.slab === 0 && tiles.guesses === '20', tiles);
 check('close up: one word tile per token on the floor in focus, and no spheres', tiles.on && tiles.tiles && !tiles.spheres && !tiles.columns && tiles.count === tiles.T && tiles.text === 'The fish erman sat on the river bank' && Math.abs(tiles.y - 20 * 7) < 0.05 && tiles.label.endsWith('The fisherman sat on the river bank'), tiles);
 const near = await tileAt(5);
 await page.mouse.move(near.x, near.y); await sleep(250);
@@ -340,7 +344,7 @@ const slab = await ev(() => { const t = neuroscape.lab.tower, sc = t.scene, k = 
   let drawn = new Set(), flagged = 0; for (let n = 0; n < sc.space.count; n++) { if (k[n] === 0) drawn.add(sc.pickLayer[n]); else flagged++; }
   return { slab: sc.slab, half: sc.cut.value.y / 7, centre: sc.cut.value.x / 7, drawn: [...drawn].sort((a, b) => a - b), flagged, dim: sc.tokenMaterial.uniforms.uDim.value,
     guesses: t.guesses.filter((g) => !g.hide).map((g) => g.layer).sort((a, b) => a - b).join() }; });
-check('close up, floors 8 to 10 are drawn and the rest are hidden, not dimmed; no sphere can be picked there', slab.slab === 1 && Math.abs(slab.half - 1.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '' && slab.dim === 1 && slab.guesses === '8,8,8,9,9,9,10,10,10', slab);
+check('close up with several towers, only floor 9 has its bridges and guesses; nothing is dimmed and no sphere can be picked', slab.slab === 0 && Math.abs(slab.half - 0.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '' && slab.dim === 1 && slab.guesses === '9,9,9', slab);
 const twin = await tileAt(14);                 // "bank" of the second sentence
 await page.mouse.click(twin.x, twin.y); await sleep(500);
 check('a token in another tower can be clicked', await ev(() => neuroscape.lab.tower.scene.selected === 14 && document.querySelector('#panel h2').textContent === 'bank' && document.querySelector('#panel .cat').textContent.includes('sentence 2')));

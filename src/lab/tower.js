@@ -90,10 +90,10 @@ export class TowerScene {
     this.lightDir = new THREE.Vector3(0.3, 0.7, 0.6);
     // (height, half-range) outside which nothing is drawn; shared by every tower material
     this.cut = { value: new THREE.Vector2(0, 1e6) };
-    this.slab = Infinity;           // floors drawn either side of the current one (Infinity = all)
+    this.slab = Infinity;           // floors whose bridges are drawn either side of the current one (Infinity = all)
     this.floorMaterial = new THREE.ShaderMaterial({
       vertexShader: floorVertex, fragmentShader: floorFragment,
-      uniforms: { uCurrent: { value: 0 }, uFocus: { value: 0 }, uCell: { value: 2 }, uOpacity: { value: 1 }, uCut: this.cut },
+      uniforms: { uCurrent: { value: 0 }, uFocus: { value: 0 }, uCell: { value: 2 }, uOpacity: { value: 1 } },
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
     this.tokenMaterial = new THREE.ShaderMaterial({

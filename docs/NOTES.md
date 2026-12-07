@@ -136,3 +136,12 @@ Every number below comes from running the real model; none is made up.
 - How it is drawn: all words are painted once into one picture with the 2D canvas. Every tile is a box that shows its own piece of that picture. All tiles together are one mesh, lit by a small shader we wrote by hand.
 - "Whole tower" still shows the balls and the lines between floors, as before.
 - To see it: open the page and let it play, or go to any floor and look at the row of words.
+
+## Second round, step 3: one floor at a time
+
+- Close up, only the floor you are on is drawn in full: its grid, its word tiles, its lines.
+- Every other floor is now just a thin, faint outline. You can still see that the tower goes on above and below, but nothing there competes for your eye.
+- The camera also moves closer to the floor, so the words are larger.
+- This is hiding, not dimming. We never make data fainter because it is far away, since brightness is data. Things on other floors are simply not drawn until you go there.
+- "Whole tower" (the O key) still shows everything: all 29 floors with their balls and the lines between them.
+- To see it: go to any floor, then press O and compare.

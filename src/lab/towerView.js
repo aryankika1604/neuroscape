@@ -14,6 +14,10 @@ import { SENTENCE_COLORS } from './tokenScene.js';
 
 const DEG = Math.PI / 180;
 const LENS = 28;                  // field of view in the tower, degrees: a long lens keeps the columns nearly parallel
+// What the camera frames when it is parked at a floor, in world units around that floor.
+const FLOOR_VIEW_BELOW = 3;
+const FLOOR_VIEW_ABOVE = 9;
+const FLOOR_VIEW_RIGHT = 14;      // room beside the last word
 // The story ride. A caption appears when its floor is reached and is held for a moment;
 // then the floor glides to the next step's floor. This is animation only: no value is
 // interpolated, and every caption is checked against the model in pipeline/build_llm.py.
@@ -204,14 +208,20 @@ export class TowerView {
     return this.app.rig.travelToPose(p.position, p.target, duration, 0);
   }
 
-  /** Camera pose that frames one floor, a little from above, with two floors either side. */
+  /**
+   * Camera pose that frames one floor from a little above: the row of word tiles, some room
+   * over it for the lines between words, and room on the right for what the model guesses.
+   */
   _floorPose(l) {
-    const b = this.scene.bounds(), many = this.scene.several;
-    const min = b.min.clone().setY(l * DY - DY * (many ? 0.6 : 2.3)), max = b.max.clone().setY(l * DY + DY * (many ? 0.8 : 2.3));
-    max.x += 14;                                                        // the guess labels hang off the last word
+    const bounds = this.scene.bounds();
+    const floorY = l * DY;
+    const min = bounds.min.clone().setY(floorY - FLOOR_VIEW_BELOW);
+    const max = bounds.max.clone().setY(floorY + FLOOR_VIEW_ABOVE);
+    max.x += FLOOR_VIEW_RIGHT;
     // With several towers the floor is seen from higher up and more from the front, so the
     // sentences read like lines of text, one behind the other, with the bridges between them.
-    return many ? this._fitPose(min, max, 22 * DEG, 38 * DEG, true) : this._fitPose(min, max, this._azimuth(), 17 * DEG, true);
+    if (this.scene.several) return this._fitPose(min, max, 22 * DEG, 38 * DEG, true);
+    return this._fitPose(min, max, this._azimuth(), 17 * DEG, true);
   }
 
   /** Frame the current pose again (after the free screen area has changed). */
@@ -601,14 +611,12 @@ export class TowerView {
     sc.focus += ((this.pose === 'floor' ? 1 : 0) - sc.focus) * (1 - Math.exp(-dt * 4));
     sc.tilesOn = this.pose === 'floor';                        // close up: word tiles; whole tower: spheres
     sc.update(dt, time);
-    // Close up, guesses of floors far above or below would only pile up on screen. They are
-    // hidden, never faded: for these labels faintness means probability.
-    // With several towers close up, only the current floor and its neighbours are drawn at all.
-    sc.slab = this.compare && this.pose === 'floor' ? 1 : Infinity;
-    const near = this.compare ? 1.5 : 6.5;
+    // Close up, only the current floor is drawn in full: its own guess, and the bridges on it.
+    const closeUp = this.pose === 'floor';
+    sc.slab = closeUp ? 0 : Infinity;
     for (const w of this.words) w.hide = sc.tilesOn;           // close up the tiles carry the words
-    for (const g of this.guesses) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
-    for (const g of this.was) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
+    for (const g of this.guesses) g.hide = closeUp && Math.abs(g.layer - sc.floor) > 0.5;
+    for (const g of this.was) g.hide = closeUp && Math.abs(g.layer - sc.floor) > 0.5;
     // a clicked arc belongs to one floor, one token and one head
     if (this.arcSel && (this.arcSel.layer !== Math.round(sc.floor) || this.arcSel.head !== sc.head || !sc.arcList.some((a) => a.from === this.arcSel.from))) this._clearArc();
 
