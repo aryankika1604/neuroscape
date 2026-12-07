@@ -3,8 +3,6 @@
 // every floor, the legend, the token drawer, the story ride (which also plays by itself
 // on a first visit), removing an attention head and the control strip.
 // The 3D objects themselves are in tower.js.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { bus, escapeHtml as esc } from '../core/state.js';

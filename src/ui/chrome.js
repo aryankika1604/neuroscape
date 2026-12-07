@@ -1,7 +1,6 @@
 // Small pieces of page chrome: toast, the two tabs, the More menu, the concept map's
 // legend and tool buttons, model status chip, help sheet, presentation mode,
 // drag-and-drop upload and keyboard shortcuts.
-// Written with AI assistance (Claude Code).
 
 import { bus, state, escapeHtml as esc } from '../core/state.js';
 

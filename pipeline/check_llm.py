@@ -2,8 +2,6 @@
 measurements that decided the viewer's defaults. Exits non-zero if an invariant fails.
 
 Run:  uv run python check_llm.py [--model Qwen/Qwen3-0.6B-Base]
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

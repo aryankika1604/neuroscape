@@ -1,5 +1,4 @@
 // Skybox, category nebulae and birth shockwaves.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import {

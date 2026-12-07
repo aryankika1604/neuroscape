@@ -5,8 +5,6 @@
 //
 // `a` and `b` are uploaded to the GPU as two vertex attributes; `cur` is the same
 // blend kept on the CPU for picking, labels and generated geometry.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { Space, place } from '../data/embeddings.js';

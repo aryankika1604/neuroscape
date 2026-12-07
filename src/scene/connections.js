@@ -1,6 +1,5 @@
 // Animated arcs from the selected concept to its true nearest neighbours.
 // Thickness and brightness follow cosine similarity in the 512-d space.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { TubeBatch, sampleBezier } from './tube.js';

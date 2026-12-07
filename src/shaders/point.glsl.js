@@ -2,7 +2,6 @@
 //  - position is a blend of two layouts (the morph mechanism)
 //  - size is attenuated by perspective by hand: world size * (viewport px / 2 tan(fov/2)) / view depth
 //  - state (selected / neighbour / search hit / dimmed) is a per-vertex attribute
-// Written with AI assistance (Claude Code).
 
 export const pointVertex = /* glsl */ `
 attribute vec3 posB;

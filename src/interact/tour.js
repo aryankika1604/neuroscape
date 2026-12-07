@@ -1,6 +1,5 @@
 // Guided tour: a scripted sequence of camera moves and mode changes with captions.
 // Used for the two-minute pitch and the demo video; anyone can stop it at any time.
-// Written with AI assistance (Claude Code).
 
 import { bus, state } from '../core/state.js';
 

@@ -1,6 +1,5 @@
 // Search box: instant label matches, plus "ask the AI" semantic search that embeds
 // whatever was typed with CLIP running in the browser.
-// Written with AI assistance (Claude Code).
 
 import { escapeHtml as esc } from '../core/state.js';
 import { isImageKind } from '../scene/universe.js';

@@ -1,4 +1,4 @@
-// NeuroScape entry point. Written with AI assistance (Claude Code); see ATTRIBUTION.md.
+// NeuroScape entry point.
 
 import { loadUniverse } from './data/loader.js';
 import { App } from './app.js';

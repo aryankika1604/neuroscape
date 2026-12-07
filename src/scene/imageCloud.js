@@ -1,7 +1,6 @@
 // Textured billboards for image items. One instanced quad; the instance index is the
 // item index, so it shares the universe's arrays (non-image instances are clipped away
 // in the vertex shader). Uploaded images are painted into a second, canvas-backed atlas.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { imageVertex, imageFragment } from '../shaders/image.glsl.js';

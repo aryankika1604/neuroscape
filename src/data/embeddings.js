@@ -1,5 +1,5 @@
 // Vector maths on the full 512-d embeddings. All similarity in the app is
-// computed here, never from 3D positions. Written with AI assistance (Claude Code).
+// computed here, never from 3D positions.
 
 export function normalize(v) {
   let s = 0;

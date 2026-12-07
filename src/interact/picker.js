@@ -6,8 +6,6 @@
 // world units with the same projection scale the point shader uses. Billboards and
 // spheres use their real world radius. The best candidate is the one closest to the
 // ray, with a small preference for items nearer the camera.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { isImageKind } from '../scene/universe.js';

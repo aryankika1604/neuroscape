@@ -3,7 +3,6 @@
 //   1. cd pipeline && uv run python llm_server.py          (serves the site on port 8000)
 //   2. cd tools/tests && npm install && node e2e_tower.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
-// Written with AI assistance (Claude Code).
 import fs from 'node:fs';
 import puppeteer from 'puppeteer-core';
 

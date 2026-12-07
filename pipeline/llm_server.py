@@ -10,8 +10,6 @@ example traces only). The server listens on localhost only.
   POST /api/trace      {"sentences": ["...", ...]} -> one binary trace (see llm_trace.pack)
   POST /api/intervene  {"sentence": "...", "layer": 4, "head": 10} -> a trace holding the sentence
                        twice: re-run with that attention head switched off, and untouched
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

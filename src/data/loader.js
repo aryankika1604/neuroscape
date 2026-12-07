@@ -1,4 +1,4 @@
-// Loads the files written by pipeline/build.py. Written with AI assistance (Claude Code).
+// Loads the files written by pipeline/build.py.
 
 export const DATA_URL = new URL('../../data/', import.meta.url);
 

@@ -1,6 +1,5 @@
 // Right-hand panel: details of the selected item, or the results of a semantic search.
 // All text that can come from a user (labels of added concepts, queries) is escaped.
-// Written with AI assistance (Claude Code).
 
 import { bus, state, escapeHtml as esc } from '../core/state.js';
 import { KIND, isImageKind } from '../scene/universe.js';

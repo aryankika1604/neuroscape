@@ -2,7 +2,6 @@
 // The text and vision towers are separate downloads and each is loaded only when first needed.
 //
 // Import maps do not apply inside workers, so the library is imported by full URL.
-// Written with AI assistance (Claude Code).
 
 import {
   AutoTokenizer, AutoProcessor, CLIPTextModelWithProjection, CLIPVisionModelWithProjection, RawImage,

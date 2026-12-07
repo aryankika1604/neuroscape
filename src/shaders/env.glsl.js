@@ -1,6 +1,5 @@
 // Procedural environment: a skybox with hashed stars and a galactic band,
 // noise nebulae marking each category, and the shockwave used when a concept is born.
-// Written with AI assistance (Claude Code).
 
 import { noise } from './noise.glsl.js';
 

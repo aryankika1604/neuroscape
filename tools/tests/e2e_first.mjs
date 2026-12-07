@@ -2,7 +2,6 @@
 //   1. cd pipeline && uv run python llm_server.py      (or: python3 tools/serve.py)
 //   2. cd tools/tests && npm install && node e2e_first.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
-// Written with AI assistance (Claude Code).
 import fs from 'node:fs';
 import puppeteer from 'puppeteer-core';
 

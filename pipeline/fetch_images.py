@@ -10,8 +10,6 @@ No image requires attribution, but every image's creator, licence and source
 page is recorded anyway and shown in the app.
 
 Run:  uv run python fetch_images.py [--source commons] [--per-term 3] [--candidates 10]
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

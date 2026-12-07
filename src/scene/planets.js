@@ -1,7 +1,6 @@
 // Level of detail: concepts that matter right now (the selection's neighbours, and
 // whatever is close to the camera) are promoted from flat points to lit, spinning
 // spheres. The selected concept becomes a sun and is the scene's point light.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { planetVertex, planetFragment, sunVertex, sunFragment } from '../shaders/planet.glsl.js';

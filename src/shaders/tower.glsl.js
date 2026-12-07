@@ -12,8 +12,6 @@
 // uCut = (height, half-range): fragments further than half-range from that height are not
 // drawn at all. When several towers are looked at close up, only the current floor and its
 // neighbours are shown this way. Nothing is ever dimmed by distance: brightness is data.
-//
-// Written with AI assistance (Claude Code).
 
 export const floorVertex = /* glsl */ `
 attribute vec3 aColor;

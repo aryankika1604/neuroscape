@@ -1,5 +1,4 @@
 // WebGL renderer, camera and the bloom post-processing chain.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';

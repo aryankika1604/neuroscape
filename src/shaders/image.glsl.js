@@ -1,6 +1,5 @@
 // Image billboards: one instanced quad per item, expanded in view space so it always
 // faces the camera, textured from an atlas with a per-instance UV rectangle.
-// Written with AI assistance (Claude Code).
 
 export const imageVertex = /* glsl */ `
 attribute vec3 iA, iB, iColor;

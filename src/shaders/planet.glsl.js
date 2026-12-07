@@ -1,7 +1,6 @@
 // Planets and suns. Lighting is written out by hand rather than using a built-in
 // material: ambient + Lambert diffuse + Blinn-Phong specular + Fresnel rim, lit by a
 // point light at the selected concept.
-// Written with AI assistance (Claude Code).
 
 import { noise } from './noise.glsl.js';
 

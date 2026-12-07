@@ -16,7 +16,6 @@ It can also repeat a forward pass with ONE attention head switched off at one la
 Nothing here is simulated: every number written comes from a forward pass.
 
 Used by build_llm.py (static example traces) and llm_server.py (live prompts).
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

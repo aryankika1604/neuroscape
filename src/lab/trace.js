@@ -3,8 +3,6 @@
 // cosine similarities computed in the full hidden dimension, attention weights, the
 // logit-lens read-out, and 3D positions in one shared projection (used by the Space view).
 // This module only decodes and indexes that file; it never invents or adjusts values.
-//
-// Written with AI assistance (Claude Code).
 
 const TYPES = { float32: Float32Array, int16: Int16Array, uint16: Uint16Array, uint8: Uint8Array };
 

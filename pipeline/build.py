@@ -6,8 +6,6 @@
     -> ../data/*
 
 Run:  uv run python build.py            (text only if no images were fetched)
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

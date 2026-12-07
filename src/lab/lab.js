@@ -11,8 +11,6 @@
 //
 // Example traces are static files, so this works on a plain static host. If the optional
 // local server (pipeline/llm_server.py) is running, any typed sentences can be traced live.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { bus, state, escapeHtml as esc } from '../core/state.js';

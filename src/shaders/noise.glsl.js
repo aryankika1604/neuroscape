@@ -1,6 +1,5 @@
 // Small hash / value-noise / fbm helpers shared by several shaders.
 // Hash functions follow the well known "hash without sine" construction by Dave Hoskins (MIT).
-// Written with AI assistance (Claude Code).
 
 export const noise = /* glsl */ `
 float hash13(vec3 p) {

@@ -1,6 +1,4 @@
 """Shared helpers for the NeuroScape offline pipeline.
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

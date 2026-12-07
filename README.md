@@ -211,8 +211,8 @@ Retake a report figure: `node shot.mjs "?trace=capital" ../../report/figures/tow
 ## Team and AI use
 
 - **Who did what:** _to be written by the team._
-- **Use of AI tools:** _to be written by the team._ Source files that were written with AI assistance say so in a comment at the top.
+- **Use of AI tools:** _to be written by the team._ Which files were written with AI assistance is listed in [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
 ## Credits
 
-Libraries, models, every image and references: [`ATTRIBUTION.md`](ATTRIBUTION.md). Code licence: MIT ([`LICENSE`](LICENSE)). Presenter notes in plain language: [`docs/NOTES.md`](docs/NOTES.md). The original proposal page is kept in [`proposal/`](proposal/).
+Libraries, models, every image, references and the use of AI tools: [`ATTRIBUTION.md`](ATTRIBUTION.md). Code licence: MIT ([`LICENSE`](LICENSE)). Presenter notes in plain language: [`docs/NOTES.md`](docs/NOTES.md). The original proposal page is kept in [`proposal/`](proposal/).

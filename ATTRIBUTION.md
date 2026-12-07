@@ -54,7 +54,12 @@ The roughly 2,200 words and phrases in `pipeline/concepts/*.txt` were written by
 ## Use of AI tools
 
 - The original project proposal (`proposal/index.html`) and the first feature outline were drafted with ChatGPT.
-- The implementation plan and the code in this repository (JavaScript, GLSL, Python, CSS), the concept lists, and the first drafts of the README, this file and the report were written by Claude Code (Anthropic) at the team's direction. Source files carry a header comment saying so. The automated checks described in the README were run by Claude Code in headless Chrome.
+- The implementation plan and the code in this repository, the concept lists, and the first drafts of the README, this file and the report were written by Claude Code (Anthropic) at the team's direction. The automated checks described in the README were run by Claude Code in headless Chrome.
+- This covers every code file. The files do not carry a separate notice each; this section is the one place where it is stated:
+  - `index.html` and `css/style.css`
+  - everything in `src/` (JavaScript and the GLSL shaders in `src/shaders/`)
+  - everything in `pipeline/` (Python)
+  - everything in `tools/` (the local server, the browser tests, the parity page)
 - The CLIP model itself is the subject of the visualisation; it is used as published.
 
 > **For the team, before submitting:** this section is an academic statement and must describe what actually happened. Add what each of you did (design decisions, review, testing on your own machines, changes you made by hand), and delete this note.

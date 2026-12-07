@@ -11,8 +11,6 @@ a note or a story step is asserted in verify() against the forward pass, over al
 so the text cannot drift away from what the model does.
 
 Run:  uv run python build_llm.py [--model Qwen/Qwen3-0.6B-Base]
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 

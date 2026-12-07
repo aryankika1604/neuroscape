@@ -10,8 +10,6 @@ Use this instead of `python3 -m http.server` for two reasons:
 
 Only the standard library is used. To also run the language model, start
 pipeline/llm_server.py instead (not as well: one server per port).
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 import argparse
 import functools

@@ -4,8 +4,6 @@
 //
 // Reuses the universe's building blocks: the hand-written planet/sun shaders, and the
 // tube geometry + flow shader for trajectories, reading order and attention.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { planetVertex, planetFragment, sunVertex, sunFragment } from '../shaders/planet.glsl.js';

@@ -1,7 +1,6 @@
 // Hand-built tube geometry. A ring of vertices is swept along a list of points using
 // parallel-transport frames, and written straight into pre-allocated buffers so the
 // tubes can be rebuilt every frame (while the universe morphs) without allocating.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { flowVertex, flowFragment } from '../shaders/flow.glsl.js';

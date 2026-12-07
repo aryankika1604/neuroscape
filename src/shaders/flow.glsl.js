@@ -1,6 +1,5 @@
 // Energy-flow shader for generated tube geometry (connections, fusion path, lens axis).
 // uv.x runs along the tube, uv.y around it. Pulses travel along uv.x.
-// Written with AI assistance (Claude Code).
 
 export const flowVertex = /* glsl */ `
 attribute vec3 aColorA, aColorB;

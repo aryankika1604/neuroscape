@@ -1,6 +1,5 @@
 // Camera control: orbit (OrbitControls), free flight (hand-written), animated travel
 // between concepts, and a follow mode used when riding a fusion path.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';

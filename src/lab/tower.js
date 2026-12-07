@@ -22,8 +22,6 @@
 //
 // Reuses TubeBatch for all generated tubes and the Picker for ray casting; the floor,
 // sphere, column and ring shaders are in shaders/tower.glsl.js.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { TubeBatch, sampleBezier } from '../scene/tube.js';

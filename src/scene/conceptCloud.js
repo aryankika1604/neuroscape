@@ -1,5 +1,4 @@
 // Every item in the universe as one THREE.Points draw call.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { pointVertex, pointFragment } from '../shaders/point.glsl.js';

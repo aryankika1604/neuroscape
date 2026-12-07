@@ -1,6 +1,5 @@
 // Promise wrapper around the embedding worker. Returned vectors are already
 // moved into the stored space (modality mean removed, unit length).
-// Written with AI assistance (Claude Code).
 
 import { centre } from '../data/embeddings.js';
 

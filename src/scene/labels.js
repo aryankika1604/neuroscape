@@ -10,7 +10,6 @@
 //   size     text height in WORLD units: the label then grows and shrinks with distance
 //            like an object in the scene (clamped to minPx..maxPx on screen)
 //   opacity  0..1                 hide     skip this entry
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { isImageKind } from './universe.js';

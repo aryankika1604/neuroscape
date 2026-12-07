@@ -6,8 +6,6 @@
 // Rule that keeps this interesting: the nearest concepts to a blend of A and B are
 // almost always A and B themselves, so they are excluded from retrieval and placement,
 // and the path is pinned back onto A and B near its two ends.
-//
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { slerp, normalize } from '../data/embeddings.js';

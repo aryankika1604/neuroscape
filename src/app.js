@@ -1,6 +1,5 @@
 // Application controller: builds the scene, owns selection / mode / layout state and
 // runs the frame loop. UI modules call into this; scene modules know nothing about the DOM.
-// Written with AI assistance (Claude Code).
 
 import * as THREE from 'three';
 import { bus, state, easeOut, clamp01 } from './core/state.js';

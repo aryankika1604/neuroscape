@@ -1,5 +1,4 @@
 // The context bar above the mode buttons: controls for Fusion, Layers and Lens.
-// Written with AI assistance (Claude Code).
 
 import { bus, state, escapeHtml as esc } from '../core/state.js';
 import { toast } from './chrome.js';

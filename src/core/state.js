@@ -1,4 +1,4 @@
-// Tiny event bus + shared app state. Written with AI assistance (Claude Code).
+// Tiny event bus + shared app state.
 
 const listeners = new Map();
 

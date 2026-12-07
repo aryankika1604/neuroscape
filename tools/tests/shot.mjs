@@ -2,7 +2,6 @@
 //   node shot.mjs "<query string>" <out.png> [wait ms] ["javascript to run in the page first"]
 //   e.g. node shot.mjs "?mode=llm&trace=bank&floor=9" ../../report/figures/tower.png 5000
 // Set BASE to use another address and CHROME to use another browser binary.
-// Written with AI assistance (Claude Code).
 import puppeteer from 'puppeteer-core';
 
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8000';

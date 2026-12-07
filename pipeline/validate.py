@@ -3,8 +3,6 @@ Reads only the exported files (not the pipeline's intermediate state) and
 exits non-zero if anything is inconsistent.
 
 Run:  uv run python validate.py
-
-Written with AI assistance (Claude Code); see ATTRIBUTION.md.
 """
 from __future__ import annotations
 
