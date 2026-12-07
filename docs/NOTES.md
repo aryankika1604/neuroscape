@@ -209,3 +209,16 @@ Every number below comes from running the real model; none is made up.
 - The ride stops on floor 24, where "Tokyo" first becomes the top guess and stays. So the card shows floor 24's real number (70%), not the top floor's (47%). The caption under it says the guess stays to the top; the test checks that too.
 - The test works with the plain static server, so it also covers the GitHub Pages version.
 - It is part of `npm test`.
+
+## Second round, step 9: two example buttons
+
+- The example list on the strip is replaced by two buttons.
+- "Guess the next word" is the capital example ("The capital of Japan is"). It is still what the page opens on.
+- "Same word, two meanings" is the bank example. It now opens as two rows straight away: the river sentence in front and one money sentence behind, with the question "How alike is 'bank' in these two sentences?".
+- The bank trace file still holds three sentences (the older Space view and old links use all three). The tower offers only the first two: the side panel no longer lists the third one. An old link to a word of the third sentence still works.
+- The other four examples moved into the "More" menu, under "More examples", with plainer names: "Same start, different last word", "Continuing a pattern", "Spring: a season or a coil?" and "'is' or 'are'?".
+- When one of those four (or your own text) is on screen, neither button is lit and the strip shows its name instead.
+- Links such as `?trace=lookahead` or `?trace=repeat&cut=2-5` work as before. The tests open every one of them.
+- Which examples get a button, and that the bank example is two rows only, is written in `pipeline/build_llm.py` and stored in `data/llm/index.json`. The page reads it from there.
+- The traces were rebuilt because the names changed. A comparison of every file before and after shows the numbers are byte-for-byte the same; only the title (and the new bank question) differ.
+- On the whole tower with two sentences, one more line of text now says what a bridge means: the same word in both sentences, thicker when more alike.

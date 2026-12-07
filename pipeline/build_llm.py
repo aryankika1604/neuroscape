@@ -31,13 +31,16 @@ STORY_MAX_WORDS = 12
 # The first example is the one the Lab opens on. Its "question" is the one line shown above
 # the tower, and on a first visit its story plays by itself up to the floor where the answer
 # appears (see verify: that floor must be a story step).
+# "button": True gives the example its own button in the control strip; the others are listed
+# in the More menu. "two_rows": True means the tower shows only the first two sentences of the
+# example, as two rows, from the start (the trace file still holds every sentence).
 # A story step is {layer, sentence, pos, text} plus an optional 0-based attention "head" and
 # an optional "whole": True for a step about every floor, which is shown on the whole tower.
 # `pos` may be negative (counted from the end of the sentence) or a token string; it is
 # resolved to a plain position before it is written to the trace.
 EXAMPLES = [
     {
-        "id": "capital", "title": "Watching an answer form", "focus": " is", "compare": False,
+        "id": "capital", "title": "Guess the next word", "focus": " is", "compare": False, "button": True,
         "sentences": [
             "The capital of Japan is",
             "The capital of France is",
@@ -53,7 +56,8 @@ EXAMPLES = [
         ],
     },
     {
-        "id": "bank", "title": "One word, three contexts", "focus": " bank", "compare": True,
+        "id": "bank", "title": "Same word, two meanings", "focus": " bank", "compare": True, "button": True, "two_rows": True,
+        "question": "How alike is “bank” in these two sentences?",
         "sentences": [
             "The fisherman sat on the river bank",
             "She deposited the money in the bank",
@@ -68,7 +72,7 @@ EXAMPLES = [
         ],
     },
     {
-        "id": "lookahead", "title": "The model cannot see ahead", "focus": " it", "compare": True,
+        "id": "lookahead", "title": "Same start, different last word", "focus": " it", "compare": True,
         "sentences": [
             "The trophy did not fit in the suitcase because it was too big",
             "The trophy did not fit in the suitcase because it was too small",
@@ -82,7 +86,7 @@ EXAMPLES = [
         ],
     },
     {
-        "id": "repeat", "title": "Copying a pattern with attention", "focus": " blue", "compare": False,
+        "id": "repeat", "title": "Continuing a pattern", "focus": " blue", "compare": False,
         "sentences": [
             "red blue green yellow red blue green yellow red blue",
             "Monday Tuesday Wednesday Thursday Friday Saturday",
@@ -97,7 +101,7 @@ EXAMPLES = [
         ],
     },
     {
-        "id": "spring", "title": "Three senses of one word", "focus": " spring", "compare": True,
+        "id": "spring", "title": "Spring: a season or a coil?", "focus": " spring", "compare": True,
         "sentences": [
             "The flowers bloom every spring",
             "The mattress has a broken spring",
@@ -111,7 +115,7 @@ EXAMPLES = [
         ],
     },
     {
-        "id": "agreement", "title": "Singular or plural?", "focus": None, "compare": True,
+        "id": "agreement", "title": "“is” or “are”?", "focus": None, "compare": True,
         "sentences": [
             "The dog near the trees",
             "The dogs near the tree",
@@ -283,7 +287,12 @@ def main():
             (out / name).write_bytes(cut)
             iv = meta["intervention"]
             recorded.append({"file": name, **pick, "before": iv["before"], "after": iv["after"], "beforeNow": iv["beforeNow"]})
+        two_rows = ex.get("two_rows", False)
+        if two_rows:
+            # the tower shows sentences 1 and 2 only, so the story must not need a third one
+            assert len(ex["sentences"]) >= 2 and all(step["sentence"] < 2 for step in story), ex["id"]
         index.append({"id": ex["id"], "title": ex["title"], "question": ex.get("question", ""), "sentences": ex["sentences"],
+                      "button": ex.get("button", False), "twoRows": two_rows,
                       "bytes": len(blob), "interventions": recorded})
 
         # Summary for a human to read before trusting the notes above.

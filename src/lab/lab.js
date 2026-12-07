@@ -161,8 +161,14 @@ export class Lab {
     this.setTrace(parseTrace(await res.arrayBuffer()));
   }
 
+  /** The entry of the current example in data/llm/index.json. Typed text has none. */
+  exampleEntry() {
+    if (!this.index) return undefined;
+    return this.index.examples.find((example) => example.id === this.exampleId);
+  }
+
   /** Interventions recorded for the current example: these work without the server. */
-  recorded() { return this.index?.examples.find((e) => e.id === this.exampleId)?.interventions ?? []; }
+  recorded() { return this.exampleEntry()?.interventions ?? []; }
 
   /**
    * Switch one attention head off at one layer (layer 1..L, head 0-based) for one sentence
@@ -243,6 +249,11 @@ export class Lab {
     this.base = base;
     this.scene.setTrace(trace);
     this.tower.setTrace(trace);
+    // An example marked "twoRows" is shown in the tower as its first two sentences only,
+    // as two rows, from the start. Its trace file still holds every sentence.
+    const twoRows = this.exampleEntry()?.twoRows === true;
+    this.tower.sentenceLimit = twoRows ? 2 : Infinity;
+    if (twoRows && !trace.intervention) this.tower.setCompare(true, 1);
     this.layer = this.layerTarget = 0;
     this.playing = false;
     if (this.kind === 'space') this._afterTraceChange();

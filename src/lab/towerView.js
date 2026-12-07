@@ -39,9 +39,11 @@ const LINE_PICK_PIXELS = 9;       // a click this close to an attention line cou
 const HINT_TEXT = 1.0;            // height of a row's name, world units (kept between 11 and 13 pixels)
 const ROW_HINT_LEFT = 8;          // the name of a row is centred this far left of the floor's left end
 const KEY_FRONT = DEPTH / 2 + 0.6;        // the lines about brightness and amber sit just in front of the floor's edge
-const KEY_LEFT_OF_TOWER = 4;      // on the whole tower the line ends this far left of the top floor
+const KEY_LEFT_OF_TOWER = 6;      // on the whole tower the line ends this far left of the top floor
 const KEY_CLOSE_UP = 'Brighter, higher tile = the word changed more on this floor';
 const KEY_WHOLE_TOWER = 'Brighter ball, thicker line = the word changed more on that floor';
+const KEY_BRIDGES = 'Bridge = the same word in both sentences; thicker = more alike';
+const KEY_BRIDGES_REMOVED = 'Bridge = the same word before and after; thicker = more alike';
 // The story ride. A caption appears when its floor is reached and is held for a moment;
 // then the floor glides to the next step's floor. This is animation only: no value is
 // interpolated, and every caption is checked against the model in pipeline/build_llm.py.
@@ -73,6 +75,7 @@ export class TowerView {
     this.words = [];                // label entries: the sentence along the bottom
     this.drawerOpen = false;
     this.compare = false;           // a second sentence is shown as a second row
+    this.sentenceLimit = Infinity;  // the tower offers only this many sentences of the trace (2 for a "two rows" example)
     this.compareWith = 1;           // which sentence that is
     this.story = null;              // { i, t, last, hold, done } while the example's story is playing or its last caption is up
     this.textOpen = false;          // the "your text" row of the strip
@@ -162,6 +165,7 @@ export class TowerView {
     this.compareWith = other;
     scene.setTowers(on ? [0, other] : [0]);
     if (!scene.shown(scene.selected)) scene.selected = trace.lastOf(0);
+    if (!this.visible) return;                                 // hidden: labels and camera are set when the tower is shown again
     this._labels();
     if (this.pose === 'floor') this._enterFloor(this.floor, 1.1); else this.overview(1.1);
     this.render();
@@ -666,9 +670,10 @@ export class TowerView {
   }
 
   /**
-   * Two short lines that say what brightness and amber mean. Close up they sit in front
-   * of the floor, at its right end; on the whole tower only the first line is shown,
-   * to the left of the top floor. The right edge of the text is at the anchor point.
+   * Short lines that say what things mean. Close up they sit in front of the floor, at its
+   * right end: what brightness means, and what amber means when a word is selected. On
+   * the whole tower they sit to the left of the top floor: what brightness means, and
+   * what a bridge means when there are two towers. The text ends at the anchor point.
    */
   _updateFloorKey() {
     const scene = this.scene;
@@ -686,6 +691,10 @@ export class TowerView {
     if (somethingLit) {
       const word = esc(plainToken(this.trace.tokens[scene.selected].text));
       html += `<br><b>Amber</b> = the words “${word}” looks at`;
+    }
+    const bridgesShown = !scene.tilesOn && scene.towers.length === 2;
+    if (bridgesShown) {
+      html += '<br>' + (scene.ghost ? KEY_BRIDGES_REMOVED : KEY_BRIDGES);
     }
     if (key.dataset.html !== html) {
       key.dataset.html = html;
@@ -915,14 +924,28 @@ export class TowerView {
     const note = iv
       ? `<span>Floor ${iv.layer} · head ${iv.head + 1} removed: <b>${word(iv.before.text)} ${pct(iv.before.p)}</b> → <b>${word(iv.after.text)} ${pct(iv.after.p)}</b>${iv.after.text !== iv.before.text ? ` · ${word(iv.before.text)} now ${pct(iv.beforeNow)}` : ''}</span><button id="tw-reset" title="Back to the untouched model">Reset</button>`
       : this.lineChoice ? `<span>Head ${this.lineChoice.head + 1} carries ${pct(this.lineChoice.share)} of this look</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${this.lineChoice.head + 1}</button>` : '';
-    const options = ex.map((e) => `<option value="${esc(e.id)}"${e.id === this.lab.exampleId ? ' selected' : ''}>${esc(e.title)}</option>`).join('')
-      + (this.lab.exampleId ? '' : '<option value="" selected>Your text</option>');
+    // The examples with their own button, and the name of the current one if it has no button.
+    let exampleButtons = '';
+    let currentHasButton = false;
+    for (const example of ex) {
+      if (!example.button) continue;
+      const isCurrent = example.id === this.lab.exampleId;
+      if (isCurrent) currentHasButton = true;
+      exampleButtons += `<button class="example${isCurrent ? ' active' : ''}" data-example="${esc(example.id)}" aria-pressed="${isCurrent}">${esc(example.title)}</button>`;
+    }
+    let otherName = '';
+    if (!currentHasButton) {
+      const entry = this.lab.exampleEntry();
+      const name = entry ? entry.title : 'Your text';
+      otherName = `<span id="tw-name" title="What is shown now. More examples are in the More menu.">${esc(name)}</span>`;
+    }
     const playTitle = tr.story.length
       ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.`
       : 'Ride from the bottom floor to the top (Space)';
     this.el.innerHTML = `
       <div class="row tower">
-        <select id="tw-example" aria-label="Example" title="Recorded runs of the model">${options}</select>
+        <span id="tw-examples" role="group" aria-label="Examples">${exampleButtons}</span>
+        ${otherName}
         <button id="tw-down" title="Down one floor (↓ or scroll)" aria-label="Down one floor">▼</button>
         <span class="title" id="tw-floor"></span>
         <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
@@ -936,7 +959,9 @@ export class TowerView {
       </div>` : ''}`;
     this.el.hidden = false;
     const $ = (id) => this.el.querySelector(id);
-    $('#tw-example').addEventListener('change', (e) => { if (e.target.value) this.lab.loadExample(e.target.value).catch((err) => toast(err.message)); });
+    for (const button of this.el.querySelectorAll('[data-example]')) {
+      button.addEventListener('click', () => this._openExample(button.dataset.example));
+    }
     $('#tw-down').addEventListener('click', () => this.stepFloor(-1));
     $('#tw-up').addEventListener('click', () => this.stepFloor(1));
     $('#tw-play').addEventListener('click', () => this.play());
@@ -962,9 +987,15 @@ export class TowerView {
     this._drawerKey = '';
   }
 
+  /** Load one of the recorded examples; say so if its file cannot be read. */
+  _openExample(id) {
+    this.lab.loadExample(id).catch((error) => toast(error.message));
+  }
+
   /**
-   * The tower's part of the More menu: the whole tower, a second sentence, which attention
-   * head is shown, and running the model again without one head.
+   * The tower's part of the More menu: the examples that have no button of their own, the
+   * whole tower, a second sentence, which attention head is shown, and running the model
+   * again without one head.
    */
   _renderMore() {
     const trace = this.trace;
@@ -987,7 +1018,15 @@ export class TowerView {
       removeList = `<label title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an amber line, then press Delete.">Remove a head
         <select id="tw-cut" aria-label="Remove an attention head">${removeOptions}</select></label>`;
     }
+    let moreExamples = '';
+    for (const example of this.lab.index?.examples ?? []) {
+      if (example.button) continue;
+      const isCurrent = example.id === this.lab.exampleId;
+      moreExamples += `<button role="menuitem" class="${isCurrent ? 'active' : ''}" data-example="${esc(example.id)}" title="${esc(example.sentences[0])}">${esc(example.title)}</button>`;
+    }
     this.moreSection.innerHTML = `
+      <div class="more-head">More examples</div>
+      ${moreExamples}
       <div class="more-head">This example</div>
       <button id="tw-whole" role="menuitem" title="Show every floor at once (O)">Whole tower</button>
       <button id="tw-compare" role="menuitem" class="${this.compare ? 'active' : ''}"${canCompare ? '' : ' disabled'} title="Put a second sentence of this example behind the first, as a second row, and show how alike the words they share are (C)">Compare two sentences</button>
@@ -997,6 +1036,9 @@ export class TowerView {
     this.moreSection.hidden = false;
 
     const find = (id) => this.moreSection.querySelector(id);
+    for (const button of this.moreSection.querySelectorAll('[data-example]')) {
+      button.addEventListener('click', () => this._openExample(button.dataset.example));
+    }
     find('#tw-whole').addEventListener('click', () => this.overview());
     find('#tw-compare').addEventListener('click', () => { this.stopStory(); this.setCompare(!this.compare); });
     find('#tw-head').value = String(this.scene.head);
@@ -1047,7 +1089,8 @@ export class TowerView {
         `<div class="nb" data-i="${r.i}" style="color:${color}"><span class="dot"></span><span class="l">${r.i === i ? 'itself' : esc(showToken(tr.tokens[r.i].text))}</span><span class="s">${(r.w * 100).toFixed(0)}%</span>${bar(r.w)}</div>`).join('')
       : '<div class="note">Floor 0 is the input: no attention yet</div>';
 
-    const twins = tr.twins(i).filter((j) => tr.tokens[j].sentence !== tok.sentence);
+    // the same word in another sentence, but only in sentences this example offers in the tower
+    const twins = tr.twins(i).filter((j) => tr.tokens[j].sentence !== tok.sentence && (tr.tokens[j].sentence < this.sentenceLimit || sc.shown(j)));
     const spark = (j) => {
       const w = 150, h = 30;
       const pts = Array.from({ length: tr.L + 1 }, (_, l) => `${(l / tr.L * w).toFixed(1)},${(h - 3 - Math.max(0, tr.cos(l, i, j)) * (h - 6)).toFixed(1)}`).join(' ');
@@ -1063,7 +1106,7 @@ export class TowerView {
     // how much this word changed on its way up to this floor, as a bar (the same value as the tile's brightness)
     let changed = '';
     if (layer > 0) {
-      changed = `<h3 title="How much this word’s internal state changed between the floor below and this one. The bar is full for the biggest change on floors 2 and up.">Changed on this floor</h3>
+      changed = `<h3 title="How much this word’s internal state changed between the floor below and this one.">Changed on this floor</h3>
         <div class="nb static change" style="color:${color}"><span class="dot"></span><span class="l">since the floor below</span><span class="s"></span>${bar(tr.changeShare(layer, i))}</div>`;
     }
     this.panel.innerHTML = `

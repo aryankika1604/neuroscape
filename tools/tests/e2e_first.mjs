@@ -165,6 +165,35 @@ for (const [query, want] of [['?trace=capital', 'overview'], ['?floor=3', 'floor
   const s = await look();
   check(`a link with ${query} opens that state and does not start the ride`, !s.story && !s.riding && s.caption === null && s.pose === want && (query !== '?floor=3' || s.floor === 3), s);
 }
+
+// ------------------------------------------------------------ links to the examples that moved into "More" still work
+const movedNames = { lookahead: 'Same start, different last word', repeat: 'Continuing a pattern', spring: 'Spring: a season or a coil?', agreement: '“is” or “are”?' };
+for (const id of Object.keys(movedNames)) {
+  await open(`?trace=${id}`);
+  await page.waitForFunction((want) => neuroscape.lab.exampleId === want, { timeout: 8000 }, id).catch(() => {});
+  await sleep(1200);
+  const state = await look();
+  const name = await ev(() => document.getElementById('tw-name')?.textContent ?? null);
+  check(`the link ?trace=${id} still opens that example, and the strip names it`, state.example === id && !state.riding && name === movedNames[id], { state, name });
+}
+await open('?trace=repeat&cut=2-5');
+await page.waitForFunction(() => neuroscape.lab.trace?.intervention, { timeout: 20000 }).catch(() => {});
+await sleep(1500);
+const cutLink = await ev(() => {
+  const removal = neuroscape.lab.trace.intervention;
+  return { example: neuroscape.lab.exampleId, layer: removal?.layer, head: removal?.head, rows: neuroscape.lab.tower.scene.towers.join() };
+});
+check('the link ?trace=repeat&cut=2-5 still shows that example with floor 2, head 5 removed', cutLink.example === 'repeat' && cutLink.layer === 2 && cutLink.head === 4 && cutLink.rows === '0,1', cutLink);
+// The bank example shows two of its three sentences. An old link to a word of the third one must still work.
+const errorsBefore = logs.filter((line) => line.startsWith('[pageerror]')).length;
+await open('?trace=bank&token=21'); await sleep(2500);
+const thirdLink = await ev(() => {
+  const tower = neuroscape.lab.tower;
+  return { rows: tower.scene.towers.join(), selected: tower.scene.selected, sentence: tower.trace.tokens[tower.scene.selected].sentence };
+});
+const errorsAfter = logs.filter((line) => line.startsWith('[pageerror]')).length;
+check('a link to a word in the third sentence of the bank example still works: that sentence becomes the second row', thirdLink.rows === '0,2' && thirdLink.selected === 21 && thirdLink.sentence === 2 && errorsAfter === errorsBefore, { thirdLink, errorsBefore, errorsAfter });
+
 await open('?trace=capital&story=1'); await sleep(1200);
 const linked = await look();
 check('?story=1 (and ?play=1) start the full ride', linked.story && linked.story.last === 3 && linked.riding, linked);

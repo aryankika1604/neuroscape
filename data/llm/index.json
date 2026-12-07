@@ -6,13 +6,15 @@
  "examples": [
   {
    "id": "capital",
-   "title": "Watching an answer form",
+   "title": "Guess the next word",
    "question": "What word comes next?",
    "sentences": [
     "The capital of Japan is",
     "The capital of France is",
     "The Eiffel Tower is located in the city of"
    ],
+   "button": true,
+   "twoRows": false,
    "bytes": 174224,
    "interventions": [
     {
@@ -49,14 +51,16 @@
   },
   {
    "id": "bank",
-   "title": "One word, three contexts",
-   "question": "",
+   "title": "Same word, two meanings",
+   "question": "How alike is \u201cbank\u201d in these two sentences?",
    "sentences": [
     "The fisherman sat on the river bank",
     "She deposited the money in the bank",
     "They opened an account at the bank"
    ],
-   "bytes": 177848,
+   "button": true,
+   "twoRows": true,
+   "bytes": 177888,
    "interventions": [
     {
      "file": "bank.x7-8.nst",
@@ -92,13 +96,15 @@
   },
   {
    "id": "lookahead",
-   "title": "The model cannot see ahead",
+   "title": "Same start, different last word",
    "question": "",
    "sentences": [
     "The trophy did not fit in the suitcase because it was too big",
     "The trophy did not fit in the suitcase because it was too small"
    ],
-   "bytes": 285352,
+   "button": false,
+   "twoRows": false,
+   "bytes": 285360,
    "interventions": [
     {
      "file": "lookahead.x14-7.nst",
@@ -134,13 +140,15 @@
   },
   {
    "id": "repeat",
-   "title": "Copying a pattern with attention",
+   "title": "Continuing a pattern",
    "question": "",
    "sentences": [
     "red blue green yellow red blue green yellow red blue",
     "Monday Tuesday Wednesday Thursday Friday Saturday"
    ],
-   "bytes": 125264,
+   "button": false,
+   "twoRows": false,
+   "bytes": 125256,
    "interventions": [
     {
      "file": "repeat.x2-5.nst",
@@ -191,14 +199,16 @@
   },
   {
    "id": "spring",
-   "title": "Three senses of one word",
+   "title": "Spring: a season or a coil?",
    "question": "",
    "sentences": [
     "The flowers bloom every spring",
     "The mattress has a broken spring",
     "Deer drank from the mountain spring"
    ],
-   "bytes": 128080,
+   "button": false,
+   "twoRows": false,
+   "bytes": 128088,
    "interventions": [
     {
      "file": "spring.x1-2.nst",
@@ -234,12 +244,14 @@
   },
   {
    "id": "agreement",
-   "title": "Singular or plural?",
+   "title": "\u201cis\u201d or \u201care\u201d?",
    "question": "",
    "sentences": [
     "The dog near the trees",
     "The dogs near the tree"
    ],
+   "button": false,
+   "twoRows": false,
    "bytes": 57064,
    "interventions": [
     {

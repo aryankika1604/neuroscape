@@ -85,6 +85,35 @@ await page.goto(`${BASE}/index.html?trace=bank`, { waitUntil: 'load' });
 await page.waitForFunction(() => window.neuroscape?.lab?.exampleId === 'bank', { timeout: 20000 });
 await sleep(2800);
 
+// ------------------------------------------------------------ the examples: two buttons, the rest in More
+// What the strip and the More menu say about the examples right now.
+const readExamples = () => ev(() => {
+  const tower = neuroscape.lab.tower;
+  const stripButtons = [...document.querySelectorAll('#tw-examples button')];
+  const moreButtons = [...document.querySelectorAll('#more-tower [data-example]')];
+  const name = document.getElementById('tw-name');
+  const question = document.getElementById('question');
+  return {
+    example: neuroscape.lab.exampleId,
+    strip: stripButtons.map((button) => button.textContent).join('|'),
+    stripActive: stripButtons.filter((button) => button.classList.contains('active')).map((button) => button.textContent).join('|'),
+    more: moreButtons.map((button) => button.textContent).join('|'),
+    moreActive: moreButtons.filter((button) => button.classList.contains('active')).map((button) => button.textContent).join('|'),
+    name: name ? name.textContent : null,
+    dropdown: document.getElementById('tw-example') !== null,
+    question: question.hidden ? null : question.textContent,
+    rows: tower.scene.towers.join(), compare: tower.compare, limit: tower.sentenceLimit,
+    sentences: tower.trace.meta.sentences.length, pose: tower.pose, riding: tower.riding,
+  };
+});
+const bankOpen = await readExamples();
+check('the example list is replaced by two buttons: "Guess the next word" and "Same word, two meanings"', !bankOpen.dropdown && bankOpen.strip === 'Guess the next word|Same word, two meanings' && bankOpen.stripActive === 'Same word, two meanings' && bankOpen.name === null, bankOpen);
+check('the other four examples are in the More menu, with plain names', bankOpen.more === 'Same start, different last word|Continuing a pattern|Spring: a season or a coil?|“is” or “are”?' && bankOpen.moreActive === '', bankOpen);
+check('"Same word, two meanings" opens as two rows, the river sentence and one money sentence, with its own question; the trace file still has all three', bankOpen.rows === '0,1' && bankOpen.compare && bankOpen.limit === 2 && bankOpen.sentences === 3
+  && bankOpen.question === 'How alike is “bank” in these two sentences?' && !bankOpen.riding, bankOpen);
+// The next checks are about one sentence on its own, so the second row is put away first.
+await ev(() => neuroscape.lab.tower.setCompare(false)); await sleep(1800);
+
 // The site must work as a plain static site. With the local model server (llm_server.py) every check runs;
 // against a static server (python3 -m http.server) the checks that need the model are replaced by checks
 // that the page says so.
@@ -98,13 +127,13 @@ const open = await ev(() => {
     search: shown('search'), tools: shown('modes'), chip: shown('model-chip'), upload: shown('btn-upload'), side: shown('labside'), lens: shown('lenstable'), panel: shown('panel'), hint: shown('hint'),
     paragraphs: document.querySelectorAll('#context p, #ruler p, #panel p, #topbar p').length, universe: neuroscape.cloud.mesh.visible, introPending: neuroscape.introPending,
     strip: [...document.querySelector('#context .row.tower').children].map((e) => e.id).join(),
-    inMore: [...document.querySelectorAll('#more-tower button, #more-tower select')].map((e) => e.id).join(), moreShown: !document.getElementById('more').hidden,
+    inMore: [...document.querySelectorAll('#more-tower button[id], #more-tower select')].map((e) => e.id).join(), moreShown: !document.getElementById('more').hidden,
     rulerKey: document.querySelector('#ruler .key')?.textContent };
 });
 const openHints = await readHints();
 check('the page opens on the LLM Lab; "Concept map" is the second tab', open.tab === 'LLM Lab' && open.tabs === 'LLM Lab,Concept map' && open.lab && !open.universe, open);
 check('no side panels and no paragraphs in the main view; map tools are hidden', !open.side && !open.lens && !open.panel && !open.search && !open.tools && !open.chip && !open.upload && !open.hint && open.paragraphs === 0, open);
-check('visible controls: the example, floor down and up, Play. Nothing else', open.strip === 'tw-example,tw-down,tw-floor,tw-up,tw-play', open.strip);
+check('visible controls: the example, floor down and up, Play. Nothing else', open.strip === 'tw-examples,tw-down,tw-floor,tw-up,tw-play', open.strip);
 check('Whole tower, Compare, the attention head and removing a head are in the More menu, which is closed', open.inMore === 'tw-whole,tw-compare,tw-head,tw-cut' && !open.moreShown, open);
 check('there is no legend box; things are labelled where they are, in plain words, without degrees', !openHints.legendBox && openHints.key === 'Brighter ball, thicker line = the word changed more on that floor' && !openHints.degrees && open.rulerKey === '● top guess changes', { openHints, rulerKey: open.rulerKey });
 
@@ -394,9 +423,9 @@ await page.mouse.click(bankAt.x, bankAt.y); await sleep(400);
 const drawer = await ev(() => { const p = document.getElementById('panel'), tr = neuroscape.lab.trace;
   return { open: !p.hidden, title: p.querySelector('h2')?.textContent, where: p.querySelector('.cat')?.textContent, heads: [...p.querySelectorAll('h3')].map((h) => h.textContent),
     guesses: p.querySelectorAll('.nb.static:not(.change)').length, changeBar: p.querySelector('.nb.change .bar')?.style.width, changeWant: `${Math.max(2, Math.min(100, tr.changeShare(9, 7) * 100)).toFixed(0)}%`, looks: p.querySelectorAll('.nb[data-i]').length, twins: [...p.querySelectorAll('.twin .s')].map((e) => e.textContent),
-    expect: [tr.cos(9, 7, 14).toFixed(2), tr.cos(9, 7, 21).toFixed(2)], paragraphs: p.querySelectorAll('p').length, notes: [...p.querySelectorAll('.note')].map((n) => n.textContent),
+    expect: [tr.cos(9, 7, 14).toFixed(2)], paragraphs: p.querySelectorAll('p').length, notes: [...p.querySelectorAll('.note')].map((n) => n.textContent),
     text: p.innerText }; });
-check('clicking a token opens a drawer: how much it changed (a bar, no degrees), 5 guesses, top attention sources, the same word elsewhere', drawer.open && drawer.title === 'bank' && drawer.where.includes('floor 9') && !drawer.text.includes('°') && drawer.changeBar === drawer.changeWant
+check('clicking a token opens a drawer: how much it changed (a bar, no degrees), 5 guesses, top attention sources, the same word in the other row (the third sentence is not offered)', drawer.open && drawer.title === 'bank' && drawer.where.includes('floor 9') && !drawer.text.includes('°') && drawer.changeBar === drawer.changeWant
   && drawer.guesses === 5 && drawer.looks >= 2 && drawer.looks <= 4 && drawer.twins.join() === drawer.expect.join() && drawer.heads.join('|').includes('average of 16 heads'), drawer);
 check('the drawer has no paragraphs, only one-line notes', drawer.paragraphs === 0 && drawer.notes.join('|') === 'Rough on early floors|Where it looks, not why', drawer.notes);
 await page.screenshot({ path: `${shots}e2e-tower-drawer.png` });
@@ -408,8 +437,12 @@ check('a word that is in no other sentence gets no "same word" section', await e
 await page.keyboard.press('Escape');
 
 // ------------------------------------------------------------ compare: two sentences as two rows
-const off = await ev(() => { const t = neuroscape.lab.tower; return { compare: t.compare, towers: t.scene.towers, bridges: t.scene.bridgeList.length, btn: document.getElementById('tw-compare').className }; });
-check('compare is off by default: one row, no bridges', !off.compare && off.towers.join() === '0' && off.bridges === 0 && !off.btn.includes('active'), off);
+const readCompare = () => ev(() => { const t = neuroscape.lab.tower; return { compare: t.compare, towers: t.scene.towers, bridges: t.scene.bridgeList.length, btn: document.getElementById('tw-compare').className }; });
+const on = await readCompare();
+check('this example starts with compare on: two rows, and the button in More is lit', on.compare && on.towers.join() === '0,1' && on.btn.includes('active'), on);
+await clickInMore('#tw-compare'); await sleep(1500);
+const off = await readCompare();
+check('Compare in the More menu puts the second row away: one row, no bridges', !off.compare && off.towers.join() === '0' && off.bridges === 0 && !off.btn.includes('active'), off);
 await ev(() => neuroscape.lab.tower.select(neuroscape.lab.trace.lastOf(0)));     // "bank": a word both sentences share
 await clickInMore('#tw-whole'); await sleep(1400);
 await clickInMore('#tw-compare'); await sleep(1900);
@@ -498,12 +531,17 @@ check('a word in the back row can be clicked', await ev(() => neuroscape.lab.tow
 await page.screenshot({ path: `${shots}e2e-tower-compare-floor.png` });
 await page.keyboard.press('Escape');
 
-// two rows at most: asking for the third sentence makes it the second row
+// two rows at most: asking for the third sentence makes it the second row ("spring" offers all three of its sentences)
+await ev(() => neuroscape.lab.loadExample('spring')); await sleep(900);
+await ev(() => { const t = neuroscape.lab.tower; t.setCompare(true); t.setFloor(7, { animate: false }); }); await sleep(1800);
+await ev(() => { const t = neuroscape.lab.tower; t.select({ token: t.trace.lastOf(0), layer: 7 }); }); await sleep(500);      // as a click does: the drawer opens
+const springTwins = await ev(() => ({ twins: document.querySelectorAll('#panel .twin').length, noLimit: neuroscape.lab.tower.sentenceLimit === Infinity }));
 await ev(() => { const t = neuroscape.lab.tower; t.select(t.trace.lastOf(2)); }); await sleep(1600);
 const third = await readMeters();
 const thirdRows = await ev(() => neuroscape.lab.tower.scene.towers.join());
-check('two rows at most: choosing a word of the third sentence makes that sentence the second row', thirdRows === '0,2' && third.length === 1 && metersAreExact(third) && third[0].sentences.join() === '0,2', { thirdRows, third });
-await ev(() => { const t = neuroscape.lab.tower; t.setCompare(true, 1); t.select(t.trace.lastOf(0)); }); await sleep(1200);
+check('two rows at most: choosing a word of the third sentence makes that sentence the second row', springTwins.twins === 2 && springTwins.noLimit && thirdRows === '0,2' && third.length === 1 && metersAreExact(third) && third[0].sentences.join() === '0,2', { springTwins, thirdRows, third });
+await page.keyboard.press('Escape');
+await ev(() => neuroscape.lab.loadExample('bank')); await sleep(1200);
 
 // a shared word that is not selected: every shared word gets a meter (lookahead: 12 identical words)
 await ev(() => neuroscape.lab.loadExample('lookahead')); await sleep(900);
@@ -518,10 +556,29 @@ await page.keyboard.press('c'); await sleep(1500);
 check('C turns compare off again', await ev(() => !neuroscape.lab.tower.compare && neuroscape.lab.tower.scene.towers.length === 1 && neuroscape.lab.tower.scene.bridgeList.length === 0 && document.querySelectorAll('#cards .alike-meter').length === 0));
 await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
 
+// ------------------------------------------------------------ examples: buttons, the More menu and links
+await page.click('#tw-examples [data-example=capital]'); await sleep(1500);
+const viaButton = await readExamples();
+check('the button "Guess the next word" opens the capital example: one row, its question, and it waits for the viewer', viaButton.example === 'capital' && viaButton.stripActive === 'Guess the next word' && viaButton.rows === '0'
+  && viaButton.question === 'What word comes next?' && viaButton.name === null && !viaButton.riding, viaButton);
+const fromMore = {};
+for (const id of ['lookahead', 'repeat', 'spring', 'agreement']) {
+  await clickInMore(`#more-tower [data-example=${id}]`);
+  await page.waitForFunction((want) => neuroscape.lab.exampleId === want, { timeout: 8000 }, id).catch(() => {});
+  await sleep(700);
+  fromMore[id] = await readExamples();
+}
+const moreNames = { lookahead: 'Same start, different last word', repeat: 'Continuing a pattern', spring: 'Spring: a season or a coil?', agreement: '“is” or “are”?' };
+check('each of the other four examples opens from the More menu; neither button is lit and the strip names what is shown',
+  Object.keys(moreNames).every((id) => fromMore[id].example === id && fromMore[id].stripActive === '' && fromMore[id].name === moreNames[id] && fromMore[id].moreActive === moreNames[id] && fromMore[id].rows === '0'), fromMore);
+await page.click('#tw-examples [data-example=bank]'); await sleep(1500);
+const backToBank = await readExamples();
+check('the button "Same word, two meanings" opens the bank example as two rows again', backToBank.example === 'bank' && backToBank.stripActive === 'Same word, two meanings' && backToBank.rows === '0,1' && backToBank.name === null, backToBank);
+
 // ------------------------------------------------------------ the old view stays reachable
 await page.click('#btn-more'); await sleep(150);
 check('"Space view", Fusion and Lens are in the More menu', await ev(() => !document.getElementById('more').hidden && [...document.querySelectorAll('#more > button')].map((b) => b.textContent).join() === 'Space view,Your text,Fusion,Lens,Tour'
-  && [...document.querySelectorAll('#more-tower button')].map((b) => b.textContent).join() === 'Whole tower,Compare two sentences'));
+  && [...document.querySelectorAll('#more-tower button[id]')].map((b) => b.textContent).join() === 'Whole tower,Compare two sentences'));
 await page.click('#more [data-kind=space]'); await sleep(2200);
 const space = await ev(() => ({ kind: neuroscape.lab.kind, tower: neuroscape.lab.tower.scene.group.visible, tokens: neuroscape.lab.scene.group.visible, side: !document.getElementById('labside').hidden, ruler: document.getElementById('ruler').hidden,
   words: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none').length }));
@@ -545,7 +602,7 @@ await next(); await sleep(2600);
 const s2 = await story();
 check('Play: the floor glides to the next step, floor 9, and its caption appears there', s2.on && s2.i === 1 && s2.caption === s2.want && s2.floor === 9 && s2.layer === 9 && s2.sel === s2.token && s2.pose === 'floor', s2);
 await page.screenshot({ path: `${shots}e2e-tower-story.png` });
-check('Play: close up on a shared word the drawer gives the similarities (0.53 to both money banks)', await ev(() => [...document.querySelectorAll('#panel .twin .s')].map((e) => e.textContent).join() === '0.53,0.53'));
+check('Play: close up on a shared word the drawer gives the similarity to the word in the other row (0.53)', await ev(() => [...document.querySelectorAll('#panel .twin .s')].map((e) => e.textContent).join() === '0.53'));
 await next(); await sleep(2600);
 const s2b = await story();
 const metersTop = await readMeters();
@@ -609,7 +666,7 @@ const cut = await ev(() => {
     ghostZ: sc.towerZ[1] - sc.towerZ[0], dim: ghost[1] / solid[1], bridges: sc.bridgeList.length, expectBridges: T * (L + 1 - iv.layer), cosErr, below, same, moved,
     note, expectNote: `${pct(rec.before.p)} →`, top: t._cardContent(0, L).guesses[0], beforeTop: t._cardContent(0, L).before, beforeBelow: t._cardContent(0, iv.layer - 1).before,
     cards: document.querySelectorAll('#cards .answer-card').length, compareOff: document.getElementById('tw-compare').disabled, story: tr.story.length === 0,
-    legend: [...document.querySelectorAll('#labels div.twr-hint')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).filter((x) => x === 'after' || x === 'before').length === 2, floor: t.floor, base: !!lab.base, title: document.getElementById('tw-example').selectedOptions[0].textContent };
+    legend: [...document.querySelectorAll('#labels div.twr-hint')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).filter((x) => x === 'after' || x === 'before').length === 2, floor: t.floor, base: !!lab.base, title: document.getElementById('tw-name')?.textContent };
 });
 check('removing floor 2 head 5: the changed run is the tower, the untouched run a faint ghost behind it from floor 2 up', cut.iv.layer === 2 && cut.iv.head === 4 && cut.ghost.from === 2 && cut.towers.join() === '0,1'
   && cut.spheres === cut.expectSpheres && cut.picks === 10 * 29 && cut.floors === 29 && cut.ghostZ < -5 && Math.abs(cut.dim - 0.3) < 0.01 && cut.base && cut.floor >= 2, cut);
@@ -690,8 +747,8 @@ await page.waitForFunction(() => neuroscape.lab.trace.meta.title === 'Your text'
 await sleep(1500);
 const own = await ev(() => { const t = neuroscape.lab.tower, tr = t.trace;
   return { kind: neuroscape.lab.kind, sentences: tr.meta.sentences.length, spheres: t.scene.spheres.count, T: tr.sentence(0).tokens.length, story: tr.story.length === 0, compare: document.getElementById('tw-compare').disabled,
-    option: document.getElementById('tw-example').selectedOptions[0].textContent, scale: tr.turnScale, cards: document.querySelectorAll('#cards .answer-card').length }; });
-check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 20 && own.cards === 1, own);
+    option: document.getElementById('tw-name')?.textContent, stripActive: document.querySelectorAll('#tw-examples button.active').length, scale: tr.turnScale, cards: document.querySelectorAll('#cards .answer-card').length }; });
+check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.stripActive === 0 && own.scale > 20 && own.cards === 1, own);
 check('a typed sentence has no story (nothing was checked for it) but can be compared', own.story && !own.compare, own);
 await page.keyboard.press('Escape'); await sleep(200);
 check('Esc closes the text row', await ev(() => !document.getElementById('tw-text')));

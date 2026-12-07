@@ -117,7 +117,12 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 const problems = [];
 page.on('console', (message) => {
-  if (message.type() === 'error') problems.push(`[error] ${message.text()}`);
+  if (message.type() !== 'error') return;
+  // The page asks once whether the local model server is running. On a plain static
+  // server (and on GitHub Pages) that question gets a 404, which is expected.
+  const address = message.location().url ?? '';
+  if (address.endsWith('/api/health')) return;
+  problems.push(`[error] ${message.text()} ${address}`);
 });
 page.on('pageerror', (error) => problems.push(`[pageerror] ${error.message}`));
 

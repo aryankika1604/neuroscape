@@ -6,6 +6,8 @@ Run:  uv run python check_llm.py [--model Qwen/Qwen3-0.6B-Base]
 from __future__ import annotations
 
 import argparse
+import json
+import pathlib
 import sys
 
 import numpy as np
@@ -14,6 +16,8 @@ import torch
 from llm_trace import (DEFAULT_MODEL, FROZEN_DEG, answer_floor, change_degrees, change_matrix, change_summary, cosine_matrices,
                        final_norm, head_slice, intervene, load_llm, run_sentence, shared_projection, trace, unpack)
 
+LLM_DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "llm"
+
 errors: list[str] = []
 
 
@@ -21,6 +25,39 @@ def check(cond: bool, msg: str):
     print(("  ok    " if cond else "  FAIL  ") + msg)
     if not cond:
         errors.append(msg)
+
+
+def check_example_list(river_run: dict, money_run: dict):
+    """The list of recorded examples the page reads (data/llm/index.json): which two get a
+    button, and that the "two rows" example is the river sentence and one money sentence.
+    `river_run` and `money_run` are the fresh runs of those two sentences."""
+    print("the recorded examples (tower: two buttons, the rest under More)")
+    examples = json.loads((LLM_DATA / "index.json").read_text())["examples"]
+    with_button = []
+    files_missing = []
+    for example in examples:
+        if example["button"]:
+            with_button.append(example["id"])
+        if not (LLM_DATA / f"{example['id']}.nst").exists():
+            files_missing.append(example["id"])
+    check(with_button == ["capital", "bank"] and examples[0]["id"] == "capital",
+          f"two examples have a button, and the page opens on the first: {with_button}")
+    check(len(examples) == 6 and not files_missing, f"all {len(examples)} examples still have their trace file")
+
+    two_row_examples = []
+    for example in examples:
+        if example["twoRows"]:
+            two_row_examples.append(example)
+    check(len(two_row_examples) == 1 and two_row_examples[0]["id"] == "bank", "only the bank example is shown as two rows")
+    bank = two_row_examples[0]
+    meta, _ = unpack((LLM_DATA / "bank.nst").read_bytes())
+    stored_texts = [sentence["text"] for sentence in meta["sentences"][:2]]
+    check(stored_texts == [bank["sentences"][0], bank["sentences"][1]] and "river" in stored_texts[0] and "money" in stored_texts[1],
+          f"its two rows are the river sentence and one money sentence: {stored_texts}")
+    check(len(meta["sentences"]) == 3, "the trace file itself still holds all three sentences (old links and the Space view use them)")
+    # both rows end in the same token, so there is a pair of words for the meter
+    check(int(river_run["ids"][-1]) == int(money_run["ids"][-1]),
+          f"both rows end in the same token ({river_run['tokens'][-1]!r}), so the meter has a pair to compare")
 
 
 def main():
@@ -219,6 +256,8 @@ def main():
           f"its stored cosines compare the two runs token by token: 1 below layer {layer}, lower above (min {pair[layer:].min():.3f})")
     print(f"        answer before: {iv['before']['text']!r} {iv['before']['p']:.2f};  with layer {layer} head {head + 1} off: "
           f"{iv['after']['text']!r} {iv['after']['p']:.2f} (the original answer is now at {iv['beforeNow']:.2f})")
+
+    check_example_list(a, b)
 
     # ------------------------------------------------------------ measurements
     print("\nmeasurements (these chose the viewer's defaults)")
