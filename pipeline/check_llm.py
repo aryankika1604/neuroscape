@@ -41,10 +41,10 @@ def check(cond: bool, msg: str):
         errors.append(msg)
 
 
-def cosine(x: np.ndarray, y: np.ndarray) -> float:
+def cosine(state_a: np.ndarray, state_b: np.ndarray) -> float:
     """Cosine similarity of two states: the dot product divided by both lengths.
     1 means they point the same way, 0 means they are unrelated."""
-    return float(x @ y / (np.linalg.norm(x) * np.linalg.norm(y)))
+    return float(state_a @ state_b / (np.linalg.norm(state_a) * np.linalg.norm(state_b)))
 
 
 def position_of_last_word(run: dict) -> int:
@@ -349,10 +349,12 @@ def check_head_off(llm, layer: int, head: int) -> int:
     kept = {}
 
     def keep_input_and_output(_module, inputs, output):
+        # used for the untouched run
         kept["input"] = inputs[0].detach().clone()
         kept["output"] = output.detach().clone()
 
     def keep_output_without_head(_module, _inputs, output):
+        # used for the run with the head switched off
         kept["output_without_head"] = output.detach().clone()
 
     hook = projection.register_forward_hook(keep_input_and_output)
