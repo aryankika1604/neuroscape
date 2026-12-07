@@ -1,14 +1,18 @@
-// Tiny event bus + shared app state.
+// A small event bus, the shared app state, and a few maths helpers used everywhere.
 
+// event name -> list of functions to call when that event is emitted
 const listeners = new Map();
 
 export const bus = {
-  on(evt, fn) {
-    if (!listeners.has(evt)) listeners.set(evt, []);
-    listeners.get(evt).push(fn);
+  /** Call `callback` every time `eventName` is emitted. */
+  on(eventName, callback) {
+    if (!listeners.has(eventName)) listeners.set(eventName, []);
+    listeners.get(eventName).push(callback);
   },
-  emit(evt, payload) {
-    for (const fn of listeners.get(evt) ?? []) fn(payload);
+  /** Tell everyone who listens for `eventName`, in the order they signed up. */
+  emit(eventName, payload) {
+    const callbacks = listeners.get(eventName) ?? [];
+    for (const callback of callbacks) callback(payload);
   },
 };
 
@@ -23,11 +27,32 @@ export const state = {
   time: 0,
 };
 
-export const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-export const easeOut = (t) => 1 - Math.pow(1 - t, 3);
-export const clamp01 = (x) => Math.min(1, Math.max(0, x));
-export const smoothstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+/** Easing for animations, t from 0 to 1: slow start, fast middle, slow end. */
+export function easeInOut(t) {
+  if (t < 0.5) return 4 * t * t * t;
+  return 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
 
-export function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** Easing for animations, t from 0 to 1: fast start, slow end. */
+export function easeOut(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+/** Keep a number between 0 and 1. */
+export function clamp01(x) {
+  return Math.min(1, Math.max(0, x));
+}
+
+/** 0 below `edge0`, 1 above `edge1`, and a smooth S-shaped ramp in between (same as GLSL smoothstep). */
+export function smoothstep(edge0, edge1, x) {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+// The five characters that have a special meaning in HTML, and what to write instead.
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Make any text safe to put inside HTML (labels typed by the user go through this). */
+export function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]);
 }
