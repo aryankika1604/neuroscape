@@ -14,75 +14,162 @@ from PIL import Image
 
 from common import DATA
 
+UNIT_LENGTH_TOLERANCE = 1e-4   # how far a vector's length may be from 1
+CENTRED_TOLERANCE = 0.02       # how far the average vector may be from zero
+RADIUS_TOLERANCE = 12          # how far a layout's radius may be from the stated one
+SAMPLE_SIZE = 50               # items used for the nearest-neighbour spot check
+SAMPLE_SEED = 0
+ALLOWED_LICENCES = ("cc0", "pdm")
+
+# Messages of the checks that failed. Filled by check(), read at the end of main().
 errors: list[str] = []
 
 
-def check(cond: bool, msg: str):
-    print(("  ok    " if cond else "  FAIL  ") + msg)
-    if not cond:
-        errors.append(msg)
+def check(passed: bool, message: str):
+    """Print one check as ok or FAIL, and remember it if it failed."""
+    if passed:
+        print("  ok    " + message)
+    else:
+        print("  FAIL  " + message)
+        errors.append(message)
 
 
-def main():
-    meta = json.loads((DATA / "universe.json").read_text())
-    n, d, nt, ni, k, layers = meta["count"], meta["dim"], meta["nText"], meta["nImage"], meta["k"], meta["nLayers"]
-    print(f"universe: {n} items = {nt} text + {ni} images, dim {d}, {layers} layers")
+def check_embeddings(item_count, dimension, text_count, image_count) -> np.ndarray:
+    """Check the embedding vectors and return them as a table, one row per item."""
+    embeddings = np.fromfile(DATA / "embeddings.f32", np.float32)
+    check(embeddings.size == item_count * dimension, f"embeddings.f32 holds {item_count} x {dimension} floats")
+    embeddings = embeddings.reshape(item_count, dimension)
+    check(np.isfinite(embeddings).all(), "embeddings are finite")
+    lengths = np.linalg.norm(embeddings, axis=1)
+    check(np.allclose(lengths, 1, atol=UNIT_LENGTH_TOLERANCE), "embeddings are unit length")
+    # Centred means: the average of all text vectors is (almost) the zero vector.
+    # Texts come first in the file, images after them.
+    text_average = embeddings[:text_count].mean(0)
+    check(abs(text_average).max() < CENTRED_TOLERANCE, "text embeddings are centred")
+    if image_count:
+        image_average = embeddings[text_count:].mean(0)
+        check(abs(image_average).max() < CENTRED_TOLERANCE, "image embeddings are centred")
+    return embeddings
 
-    emb = np.fromfile(DATA / "embeddings.f32", np.float32)
-    check(emb.size == n * d, f"embeddings.f32 holds {n} x {d} floats")
-    emb = emb.reshape(n, d)
-    check(np.isfinite(emb).all(), "embeddings are finite")
-    check(np.allclose(np.linalg.norm(emb, axis=1), 1, atol=1e-4), "embeddings are unit length")
-    check(abs(emb[:nt].mean(0)).max() < 0.02, "text embeddings are centred")
-    if ni:
-        check(abs(emb[nt:].mean(0)).max() < 0.02, "image embeddings are centred")
 
+def check_means(dimension):
+    """Check the file with the two average vectors (text, image) that were subtracted."""
     means = np.fromfile(DATA / "means.f32", np.float32)
-    check(means.size == 2 * d, "means.f32 holds 2 x dim floats")
+    check(means.size == 2 * dimension, "means.f32 holds 2 x dim floats")
 
-    for name in meta["layouts"]:
-        pos = np.fromfile(DATA / f"layout_{name}.f32", np.float32)
-        check(pos.size == n * 3 and np.isfinite(pos).all(), f"layout_{name}.f32 holds {n} finite positions")
-        r90 = np.percentile(np.linalg.norm(pos.reshape(n, 3)[:nt], axis=1), 90)
-        check(abs(r90 - meta["radius"]) < 12, f"layout_{name} 90th-percentile radius is about {meta['radius']:.0f} (got {r90:.1f})")
-        tr = np.fromfile(DATA / f"trust_{name}.f32", np.float32)
-        check(tr.size == n and tr.min() >= 0 and tr.max() <= 1, f"trust_{name}.f32 holds {n} values in [0, 1] (mean {tr.mean():.3f})")
 
-    lay = np.fromfile(DATA / "layers.f32", np.float32)
-    check(lay.size == layers * nt * 3 and np.isfinite(lay).all(), f"layers.f32 holds {layers} x {nt} finite positions")
-    check(len(meta["layerPurity"]) == layers, "one purity value per layer")
+def check_layouts(universe, item_count, text_count):
+    """Check every 3D layout and its trust scores."""
+    for name in universe["layouts"]:
+        positions = np.fromfile(DATA / f"layout_{name}.f32", np.float32)
+        check(positions.size == item_count * 3 and np.isfinite(positions).all(),
+              f"layout_{name}.f32 holds {item_count} finite positions")
+        # 90% of the text items should be within the stated radius of the origin.
+        text_positions = positions.reshape(item_count, 3)[:text_count]
+        distances = np.linalg.norm(text_positions, axis=1)
+        radius_90 = np.percentile(distances, 90)
+        check(abs(radius_90 - universe["radius"]) < RADIUS_TOLERANCE,
+              f"layout_{name} 90th-percentile radius is about {universe['radius']:.0f} (got {radius_90:.1f})")
+        trust = np.fromfile(DATA / f"trust_{name}.f32", np.float32)
+        check(trust.size == item_count and trust.min() >= 0 and trust.max() <= 1,
+              f"trust_{name}.f32 holds {item_count} values in [0, 1] (mean {trust.mean():.3f})")
 
-    nn = np.fromfile(DATA / "knn.u16", np.uint16)
-    check(nn.size == n * k and nn.max() < n, f"knn.u16 holds {n} x {k} valid indices")
-    nn = nn.reshape(n, k)
-    check(not (nn == np.arange(n)[:, None]).any(), "no item lists itself as a neighbour")
-    # spot-check: stored neighbours really are the most similar items
-    rng = np.random.default_rng(0)
-    sample = rng.choice(n, 50, replace=False)
-    sims = emb[sample] @ emb.T
-    sims[np.arange(50), sample] = -1
-    check((np.argmax(sims, 1) == nn[sample, 0]).all(), "stored nearest neighbour matches a fresh cosine search (50 samples)")
 
-    check(len(meta["labels"]) == n and len(meta["cats"]) == n, "one label and one category per item")
-    check(max(meta["cats"]) < len(meta["categories"]), "category ids are valid")
+def check_layers(universe, layer_count, text_count):
+    """Check the per-layer layouts (text items only)."""
+    positions = np.fromfile(DATA / "layers.f32", np.float32)
+    check(positions.size == layer_count * text_count * 3 and np.isfinite(positions).all(),
+          f"layers.f32 holds {layer_count} x {text_count} finite positions")
+    check(len(universe["layerPurity"]) == layer_count, "one purity value per layer")
 
-    if ni:
-        at = meta["atlas"]
-        img = Image.open(DATA / at["file"])
-        check(img.size == (at["cols"] * at["tile"], at["rows"] * at["tile"]), f"atlas is {at['cols']} x {at['rows']} tiles of {at['tile']} px")
-        check(at["cols"] * at["rows"] >= ni, "atlas has a tile for every image")
-        credits = json.loads((DATA / "credits.json").read_text())
-        check(len(credits) == ni, "one credit entry per image")
-        check(all(c["license"] in ("cc0", "pdm") for c in credits), "every image is CC0 or public domain")
-        check(all((DATA / "images" / f"{j}.webp").exists() for j in range(ni)), "every image has a preview file")
 
+def check_neighbours(embeddings, item_count, per_item):
+    """Check the stored nearest neighbours (per_item of them for every item), and recompute some."""
+    neighbours = np.fromfile(DATA / "knn.u16", np.uint16)
+    check(neighbours.size == item_count * per_item and neighbours.max() < item_count,
+          f"knn.u16 holds {item_count} x {per_item} valid indices")
+    neighbours = neighbours.reshape(item_count, per_item)
+    own_index = np.arange(item_count)[:, None]
+    check(not (neighbours == own_index).any(), "no item lists itself as a neighbour")
+
+    # spot-check: stored neighbours really are the most similar items.
+    # Maths: the vectors are unit length, so the dot product is the cosine
+    # similarity. We compute it between a few random items and all items, and
+    # set each item's similarity with itself to -1 so it cannot win.
+    random_generator = np.random.default_rng(SAMPLE_SEED)
+    sample = random_generator.choice(item_count, SAMPLE_SIZE, replace=False)
+    similarity = embeddings[sample] @ embeddings.T
+    similarity[np.arange(SAMPLE_SIZE), sample] = -1
+    most_similar = np.argmax(similarity, 1)
+    check((most_similar == neighbours[sample, 0]).all(),
+          f"stored nearest neighbour matches a fresh cosine search ({SAMPLE_SIZE} samples)")
+
+
+def check_labels(universe, item_count):
+    """Check that every item has a label and a valid category."""
+    check(len(universe["labels"]) == item_count and len(universe["cats"]) == item_count,
+          "one label and one category per item")
+    check(max(universe["cats"]) < len(universe["categories"]), "category ids are valid")
+
+
+def check_images(universe, image_count):
+    """Check the atlas, the credits and the preview files of the images."""
+    atlas = universe["atlas"]
+    atlas_picture = Image.open(DATA / atlas["file"])
+    expected_size = (atlas["cols"] * atlas["tile"], atlas["rows"] * atlas["tile"])
+    check(atlas_picture.size == expected_size,
+          f"atlas is {atlas['cols']} x {atlas['rows']} tiles of {atlas['tile']} px")
+    check(atlas["cols"] * atlas["rows"] >= image_count, "atlas has a tile for every image")
+
+    credits = json.loads((DATA / "credits.json").read_text())
+    check(len(credits) == image_count, "one credit entry per image")
+    all_licences_allowed = True
+    for credit in credits:
+        if credit["license"] not in ALLOWED_LICENCES:
+            all_licences_allowed = False
+            break
+    check(all_licences_allowed, "every image is CC0 or public domain")
+
+    all_previews_exist = True
+    for index in range(image_count):
+        if not (DATA / "images" / f"{index}.webp").exists():
+            all_previews_exist = False
+            break
+    check(all_previews_exist, "every image has a preview file")
+
+
+def print_result(universe):
+    """Print the numbers build.py recorded, then pass or stop with an error code."""
     print("\nstats recorded by build.py")
-    for key, v in meta["stats"].items():
-        print(f"  {key:42s} {v}")
+    for name, value in universe["stats"].items():
+        print(f"  {name:42s} {value}")
     if errors:
         print(f"\n{len(errors)} check(s) failed")
         sys.exit(1)
     print("\nall checks passed")
+
+
+def main():
+    """Read universe.json, then check every data file against what it says."""
+    universe = json.loads((DATA / "universe.json").read_text())
+    item_count = universe["count"]
+    dimension = universe["dim"]
+    text_count = universe["nText"]
+    image_count = universe["nImage"]
+    neighbours_per_item = universe["k"]
+    layer_count = universe["nLayers"]
+    print(f"universe: {item_count} items = {text_count} text + {image_count} images, "
+          f"dim {dimension}, {layer_count} layers")
+
+    embeddings = check_embeddings(item_count, dimension, text_count, image_count)
+    check_means(dimension)
+    check_layouts(universe, item_count, text_count)
+    check_layers(universe, layer_count, text_count)
+    check_neighbours(embeddings, item_count, neighbours_per_item)
+    check_labels(universe, item_count)
+    if image_count:
+        check_images(universe, image_count)
+    print_result(universe)
 
 
 if __name__ == "__main__":
