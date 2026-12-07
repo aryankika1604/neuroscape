@@ -222,10 +222,10 @@ def pick_interventions(llm, sentence: str, extra: list[tuple[int, int]]) -> list
 # verify(): every figure quoted in a note or a story step is asserted against the runs.
 # The small functions below read one number or one word out of the runs of an example.
 
-def cosine(x: np.ndarray, y: np.ndarray) -> float:
+def cosine(state_a: np.ndarray, state_b: np.ndarray) -> float:
     """Cosine similarity of two states: the dot product divided by both lengths.
     1 means they point the same way, 0 means they are unrelated."""
-    return float(x @ y / (np.linalg.norm(x) * np.linalg.norm(y)))
+    return float(state_a @ state_b / (np.linalg.norm(state_a) * np.linalg.norm(state_b)))
 
 
 def alike_by_layer(runs: list[dict], first: int, second: int) -> list[float]:
