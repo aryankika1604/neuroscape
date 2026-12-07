@@ -42,6 +42,7 @@ MAX_TOKENS = 24          # per sentence
 TOPK = 5                 # logit-lens candidates kept per layer and position
 RADIUS = 60.0            # display radius (90th percentile over all layers), world units
 FROZEN_DEG = 1.0         # a state that turns less than this in a layer is called "still"
+MIN_FIT_TOKENS = 4       # first tokens are only left out of the fits if this many others remain
 TRACE_FORMAT = 2         # version number written into every trace file
 ALIGNMENT = 8            # every block of a trace file starts at a multiple of 8 bytes
 COSINE_SCALE = 32767     # cosines (-1..1) are stored as 16-bit whole numbers
@@ -138,6 +139,7 @@ def switch_head_off(llm: LLM, layer: int, head: int):
     projection, head_columns = head_slice(llm, layer, head)
 
     def remove_head(_module, inputs):
+        # the pre-hook: hand the projection its input with the head's columns set to zero
         return (zero_columns(inputs[0], head_columns),)
 
     return projection.register_forward_pre_hook(remove_head)
@@ -170,6 +172,7 @@ def forward_pass(llm: LLM, ids: torch.Tensor, ablate: tuple[int, int] | None):
     captured = {}
 
     def keep_norm_input(_module, inputs, _output):
+        # the hook: remember what went into the final norm
         captured["pre"] = inputs[0].detach()
 
     hooks = [final_norm(llm).register_forward_hook(keep_norm_input)]
@@ -433,10 +436,11 @@ def answer_floor(top_ids: np.ndarray) -> int:
     [L+1]. The top layer always qualifies, so there is always such a floor."""
     top_ids = np.asarray(top_ids)
     final_guess = top_ids[-1]
-    for layer in range(len(top_ids)):
-        if (top_ids[layer:] == final_guess).all():
-            return layer
-    raise ValueError("top_ids is empty")
+    floor = len(top_ids) - 1
+    # walk down from the top for as long as the guess one floor below is still the final one
+    while floor > 0 and top_ids[floor - 1] == final_guess:
+        floor -= 1
+    return floor
 
 
 def top_guess(llm: LLM, run: dict) -> dict:
@@ -513,6 +517,22 @@ def sentence_starts(runs: list[dict]) -> np.ndarray:
     return np.cumsum([0] + lengths)
 
 
+def first_token_mask(starts: np.ndarray, token_count: int) -> np.ndarray:
+    """One True or False per token: True for the first token of every sentence."""
+    first = np.zeros(token_count, bool)
+    first[starts[:-1]] = True
+    return first
+
+
+def tokens_for_fit(first: np.ndarray) -> np.ndarray:
+    """The tokens that the axes and the layer means are fitted on: every token that is not
+    a first token (see shared_projection), unless fewer than MIN_FIT_TOKENS would be left;
+    then all tokens are used."""
+    if (~first).sum() >= MIN_FIT_TOKENS:
+        return ~first
+    return np.ones(len(first), bool)
+
+
 def sentence_entries(llm: LLM, sentences: list[str], runs: list[dict], starts: np.ndarray) -> list[dict]:
     """The description of every sentence that goes into the trace's JSON header."""
     entries = []
@@ -575,13 +595,8 @@ def trace(llm: LLM, sentences: list[str], title: str = "", note: str = "", focus
     hidden = join_runs(runs, "hidden")                                       # [L+1, N, D]
     token_count = hidden.shape[1]
     starts = sentence_starts(runs)
-    first = np.zeros(token_count, bool)                                      # True for the first token of a sentence
-    first[starts[:-1]] = True
-    # First tokens are left out of the fits (see shared_projection), unless too few tokens would be left.
-    if (~first).sum() >= 4:
-        fit_mask = ~first
-    else:
-        fit_mask = np.ones(token_count, bool)
+    first = first_token_mask(starts, token_count)
+    fit_mask = tokens_for_fit(first)
 
     change = change_matrix(hidden)                                           # [L, N]
     vocab, lens_places = lens_vocabulary(llm, join_runs(runs, "lens_id"))
