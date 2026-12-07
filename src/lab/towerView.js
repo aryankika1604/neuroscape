@@ -6,7 +6,7 @@
 // The 3D objects themselves are in tower.js.
 
 import * as THREE from 'three';
-import { bus, escapeHtml as esc } from '../core/state.js';
+import { bus, escapeHtml } from '../core/state.js';
 import { Picker } from '../interact/picker.js';
 import { toast } from '../ui/chrome.js';
 import { plainToken, showToken } from './trace.js';
@@ -17,16 +17,62 @@ import { AlikeMeters } from './meters.js';
 
 const DEG = Math.PI / 180;
 const LENS = 28;                  // field of view in the tower, degrees: a long lens keeps the columns nearly parallel
+const LENS_ELSEWHERE = 55;        // field of view the camera goes back to when the tower is hidden
 // What the camera frames when it is parked at a floor, in world units around that floor.
 const FLOOR_VIEW_BELOW = 3;
 const FLOOR_VIEW_ABOVE = 9;
 const FLOOR_VIEW_RIGHT = 14;      // room beside the last word, for the answer card
+// What it frames around the whole tower, in world units outside the tower's own box.
+const WHOLE_VIEW_BELOW = 6;       // the sentence is written under the tower
+const WHOLE_VIEW_ABOVE = 4;
+const WHOLE_VIEW_RIGHT = 14;      // room for the answer card
+const WHOLE_VIEW_BEHIND = 4;
 // From where a floor is looked at, in degrees: to the side (azimuth) and from above (elevation).
 // Two rows are seen from higher up, so that the back row shows over the front row.
 const ONE_ROW_AZIMUTH = 12, ONE_ROW_ELEVATION = 17;
 const TWO_ROWS_AZIMUTH = 5, TWO_ROWS_ELEVATION = 34;
 const WHOLE_AZIMUTH = 12, WHOLE_ELEVATION = 16;        // the whole tower
-const METER_PLACE = 0.66;         // a meter sits this far along the way from the front word to the back word
+// Parts of the screen the camera keeps the tower out of, in CSS pixels (see _free).
+const QUESTION_ROOM = 52;         // the question sits under the top bar
+const CAPTION_ROOM = 70;          // a caption of the story sits above the control strip
+const SIDE_ROOM = 56;             // left and right edge
+const DRAWER_ROOM = 324;          // right edge when the token drawer may be open
+const WIDE_SCREEN = 900;          // on a narrower window nothing is kept free at the sides
+// Fitting a box into the free part of the screen (see _fitPose).
+const FIT_PASSES = 20;            // how often distance and aim are corrected
+const FIT_FILL = 0.95;            // the box fills this share of the free area
+const NEAREST_DEPTH = 1e-3;       // a corner is never treated as closer to the camera than this
+const REFIT_DELAY = 120;          // milliseconds to wait after a resize before fitting again
+// Seconds a camera move takes.
+const TRAVEL_FLOOR = 1.0;         // flying in to a floor
+const TRAVEL_WHOLE = 1.3;         // back to the whole tower
+const TRAVEL_SHOWN = 1.6;         // when the tower appears
+const TRAVEL_NEW_TRACE = 1.2;     // when another example is loaded
+const TRAVEL_ROWS = 1.1;          // when a second row appears or goes
+const TRAVEL_REFIT = 0.6;         // after the free screen area changed
+const TRAVEL_STORY_WHOLE = 1.2;   // a step of the story that shows the whole tower
+const TRAVEL_AT_ONCE = 0.05;      // "no animation"
+// Moving between floors.
+const PLAY_RATE = 1.6;            // floors per second of the plain ride
+const FLOOR_FOLLOW = 9;           // how quickly the shown floor follows the wanted one (per second)
+const FOCUS_FOLLOW = 4;           // the same for the change between close-up and whole tower
+const ARRIVED = 1e-3;             // floors: closer than this counts as there
+// Scrolling. A mouse wheel sends a few large steps, a trackpad many small ones.
+const WHEEL_LINE = 16;            // pixels per line, for wheels that report lines
+const WHEEL_NOTCH = 50;           // a step at least this large is one notch of a mouse wheel
+const WHEEL_NOTCH_GAP = 60;       // milliseconds between two notches that both count
+const SWIPE_PAUSE = 180;          // milliseconds without scrolling that end a trackpad swipe
+const SWIPE_STEP = 24;            // pixels of a swipe that move one floor
+// Picking the small spheres of the whole tower.
+const SPHERE_PICK_PIXELS = 5;
+const SPHERE_PICK_RADIUS = 1.15;  // world units
+const SENTENCE_Y = -3.4;          // height at which the sentence is written under the tower
+const DEFAULT_MAX_SENTENCES = 4;  // how many typed sentences are run when the server does not say
+const SERVER_TOAST = 6000;        // milliseconds the "needs the local server" message stays
+// The token drawer.
+const DRAWER_LOOKS = 4;           // how many "looks at" rows it lists
+const SPARK_WIDTH = 150, SPARK_HEIGHT = 30, SPARK_PAD = 3;      // the small similarity chart, in its own units
+const METER_PLACE = 0.66;        // a meter sits this far along the way from the front word to the back word
 const CARD_GAP = 1.6;             // world units between the last word and the answer card
 const CARD_GUESSES = 3;           // the top guess and up to two runner-ups
 // Attention: the exact percentage is written on the floor in front of each lit tile, and
@@ -52,8 +98,10 @@ const HOLD_FIRST = 1.0;           // the same on a first visit, where the answer
 const GLIDE_PER_FLOOR = 0.13;     // seconds of gliding per floor between two steps ...
 const GLIDE_MIN = 0.9, GLIDE_MAX = 2.2;      // ... kept within these limits
 const QUIET_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Escape', 'p', 'P'];   // do not end a ride (Esc and P are handled in chrome.js)
-const tmp = new THREE.Vector3();
+// Vectors that are used again on every frame, so that no new one has to be made each time.
+const worldPoint = new THREE.Vector3();
 const otherPoint = new THREE.Vector3();
+const corner = new THREE.Vector3();
 
 export class TowerView {
   constructor(lab) {
@@ -62,8 +110,8 @@ export class TowerView {
     this.scene = new TowerScene(this.app.camera);
     this.app.scene.add(this.scene.group);
     this.picker = new Picker(this.scene.space, this.app.camera, this.app.view, this.app.canvas);
-    this.picker.pixelTolerance = 5;
-    this.picker.sphereRadius = () => 1.15;
+    this.picker.pixelTolerance = SPHERE_PICK_PIXELS;
+    this.picker.sphereRadius = () => SPHERE_PICK_RADIUS;
     this.picker.imagesVisible = () => false;     // entries flagged as not drawn are skipped (see tower.js)
 
     this.visible = false;
@@ -71,13 +119,17 @@ export class TowerView {
     this.floorTarget = 0;           // the floor we are going to (fractional only while playing)
     this.camFloor = 0;              // the floor the camera is framed on
     this.playing = false;
-    this.playRate = 1.6;            // floors per second
+    this.playRate = PLAY_RATE;      // floors per second
     this.words = [];                // label entries: the sentence along the bottom
     this.drawerOpen = false;
     this.compare = false;           // a second sentence is shown as a second row
     this.sentenceLimit = Infinity;  // the tower offers only this many sentences of the trace (2 for a "two rows" example)
     this.compareWith = 1;           // which sentence that is
-    this.story = null;              // { i, t, last, hold, done } while the example's story is playing or its last caption is up
+    // While the example's story is playing, or its last caption is up:
+    // { i: number of the step, t: seconds spent on it, last: the step to stop at,
+    //   hold: seconds a caption is held, done: the last caption has been held }.
+    // (The browser tests read and set these fields, so they keep their short names.)
+    this.story = null;
     this.textOpen = false;          // the "your text" row of the strip
     this.lineChoice = null;         // { from, layer, head, share, sentence }: the attention line that was clicked
     this.shares = [];               // label entries: the exact attention percentage in front of each lit tile
@@ -88,9 +140,17 @@ export class TowerView {
     this.meters = new AlikeMeters(document.getElementById('cards'), this.app.camera, this.app.canvas);
     this.meterPairs = [];           // [[token, token]]: the matching words that have a meter
     this._meterKey = '';
-    this._whole = -1;
+    this._whole = -1;               // the whole floor the read-outs were last written for
     this._drawerKey = '';
+    this._wheel = { acc: 0, last: 0, locked: false };      // see _onWheel
+    this._refitTimer = 0;
 
+    this._findElements();
+    this._listen();
+  }
+
+  /** Look up the parts of the page this view writes into. */
+  _findElements() {
     this.el = document.getElementById('context');
     this.panel = document.getElementById('panel');
     this.moreSection = document.getElementById('more-tower');
@@ -98,31 +158,27 @@ export class TowerView {
     this.caption = document.getElementById('caption');
     this.question = document.getElementById('question');
     this.firstNote = document.getElementById('first-note');
+    this.ruler = document.getElementById('ruler');
+  }
+
+  /** Listen to the mouse, the keyboard and changes of the window. */
+  _listen() {
     this.firstNote.addEventListener('click', () => {
       this.scene.showFirst = !this.scene.showFirst;
     });
-    this.ruler = document.getElementById('ruler');
-    this.ruler.addEventListener('click', (e) => {
-      const f = e.target.closest('[data-f]');
-      if (f) this.setFloor(Number(f.dataset.f));
-    });
+    this.ruler.addEventListener('click', (event) => this._onRulerClick(event));
 
     // Scroll moves one floor. OrbitControls would turn the wheel into zoom, so the event is
     // taken in the capture phase before it reaches the canvas; zoom is pinch or Ctrl/Cmd + scroll.
-    this._wheel = { acc: 0, last: 0, locked: false };
-    document.addEventListener('wheel', (e) => this._onWheel(e), { capture: true, passive: false });
-    window.addEventListener('keydown', (e) => this._onKey(e));
+    document.addEventListener('wheel', (event) => this._onWheel(event), { capture: true, passive: false });
+    window.addEventListener('keydown', (event) => this._onKey(event));
     // Any click hands control to the viewer. Taken in the capture phase, so the ride has
-    // already stopped when the click does its own work. (Play and Present deal with it themselves.)
-    document.addEventListener('pointerdown', (e) => {
-      if (this.story && !e.target.closest?.('#tw-play, #btn-present')) this.stopStory();
-    }, true);
+    // already stopped when the click does its own work.
+    document.addEventListener('pointerdown', (event) => this._onPointerDown(event), true);
 
     // the free screen area changes when the controls are hidden or the window is resized
-    let pending = 0;
-    const refit = () => { clearTimeout(pending); pending = setTimeout(() => this.refit(), 120); };
-    bus.on('present', refit);
-    window.addEventListener('resize', refit);
+    bus.on('present', () => this._refitSoon());
+    window.addEventListener('resize', () => this._refitSoon());
   }
 
   get trace() { return this.lab.trace; }
@@ -130,21 +186,42 @@ export class TowerView {
 
   // ------------------------------------------------------------ show / hide
 
+  /** Show or hide everything the tower puts on screen. */
   setVisible(on) {
+    const hasTrace = !!this.trace;
     this.visible = on;
-    this.scene.group.visible = on && !!this.trace;
-    this.ruler.hidden = !on || !this.trace;
-    this.moreSection.hidden = !on || !this.trace;
-    this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
+    this.scene.group.visible = on && hasTrace;
+    this.ruler.hidden = !on || !hasTrace;
+    this.moreSection.hidden = !on || !hasTrace;
+    // the camera reaches its lens smoothly during its next move
+    if (on) this.app.rig.baseFov = LENS;
+    else this.app.rig.baseFov = LENS_ELSEWHERE;
     this._question();
-    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); this.meters.clear(); this.firstNote.hidden = true; this.floorKey.hidden = true; return; }
-    if (this.trace) { this._labels(); this.overview(1.6); }
+    if (!on) {
+      this._clearScreen();
+      return;
+    }
+    if (hasTrace) {
+      this._labels();
+      this.overview(TRAVEL_SHOWN);
+    }
     this.render();
+  }
+
+  /** Stop any ride and take away what the tower lays over the picture. */
+  _clearScreen() {
+    this.playing = false;
+    this.stopStory();
+    this.cards.clear();
+    this.meters.clear();
+    this.firstNote.hidden = true;
+    this.floorKey.hidden = true;
   }
 
   /** The one line above the tower that says what this example asks. */
   _question() {
-    const text = this.visible ? this.trace?.question ?? '' : '';
+    let text = '';
+    if (this.visible) text = this.trace?.question ?? '';
     this.question.textContent = text;
     this.question.hidden = !text;
   }
@@ -167,15 +244,18 @@ export class TowerView {
     if (!scene.shown(scene.selected)) scene.selected = trace.lastOf(0);
     if (!this.visible) return;                                 // hidden: labels and camera are set when the tower is shown again
     this._labels();
-    if (this.pose === 'floor') this._enterFloor(this.floor, 1.1); else this.overview(1.1);
+    this._frameAgain(TRAVEL_ROWS);
     this.render();
   }
 
+  /** Show another trace: one sentence, floor 0, its last word selected, the whole tower in view. */
   setTrace(trace) {
     this.compare = false;
     this.compareWith = 1;
     this.scene.setTrace(trace);
-    this.floorTarget = this.camFloor = this.scene.floor = 0;
+    this.floorTarget = 0;
+    this.camFloor = 0;
+    this.scene.floor = 0;
     this.playing = false;
     this.drawerOpen = false;
     this.lineChoice = null;
@@ -186,139 +266,198 @@ export class TowerView {
     if (!this.visible) return;
     this.scene.group.visible = true;
     this._labels();
-    this.overview(1.2);
+    this.overview(TRAVEL_NEW_TRACE);
     this.render();
   }
 
   // ----------------------------------------------------------------- camera
 
-  _direction(azimuth, elevation, out = new THREE.Vector3()) {
-    return out.set(Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.cos(azimuth) * Math.cos(elevation));
-  }
-
   /**
-   * Screen space the page chrome leaves free, in CSS pixels. `drawer` also keeps the right
-   * edge clear for the token drawer and for the guess labels, which hang off the last word.
+   * Screen space the page chrome leaves free, in CSS pixels: how much is taken at each
+   * edge, and the size of the whole picture. `drawer` also keeps the right edge clear for
+   * the token drawer and for the answer card, which hangs off the last word.
    */
   _free(drawer = false) {
-    const dock = document.getElementById('dock'), bar = document.getElementById('topbar');
-    const { width, height } = this.app.view;
-    const wide = width > 900 && !document.body.classList.contains('present');     // nothing to keep clear of when presenting
-    return {
-      top: (bar ? bar.offsetHeight : 0) + (this.question.hidden ? 0 : 52),      // the question sits under the top bar
-      bottom: (dock ? dock.offsetHeight : 0) + (this.story ? 70 : 0),    // a caption sits above the strip
-      left: wide ? 56 : 0, right: wide ? (drawer ? 324 : 56) : 0, width, height,
-    };
+    const topBar = document.getElementById('topbar');
+    const dock = document.getElementById('dock');
+    const width = this.app.view.width;
+    const height = this.app.view.height;
+    let top = 0;
+    if (topBar) top = topBar.offsetHeight;
+    if (!this.question.hidden) top += QUESTION_ROOM;
+    let bottom = 0;
+    if (dock) bottom = dock.offsetHeight;
+    if (this.story) bottom += CAPTION_ROOM;
+    // nothing to keep clear of at the sides on a narrow window or when presenting
+    const presenting = document.body.classList.contains('present');
+    let left = 0;
+    let right = 0;
+    if (width > WIDE_SCREEN && !presenting) {
+      left = SIDE_ROOM;
+      right = drawer ? DRAWER_ROOM : SIDE_ROOM;
+    }
+    return { top, bottom, left, right, width, height };
   }
 
   /**
    * Camera pose, seen from a given direction, in which the box min..max just fills the part
-   * of the screen the chrome leaves free. The eight corners are projected by hand with the
-   * camera's own basis and field of view; distance and aim are corrected until they fit
-   * (perspective makes the near side of the box larger, so there is no closed form).
+   * of the screen the chrome leaves free. Returns { position, target }.
+   *
+   * The maths. The camera looks at `target` from `distance` away, along the direction
+   * `back` reversed. A corner of the box is written in the camera's own three axes (right,
+   * up, back). Dividing its "right" and "up" parts by its depth times tan(half the field
+   * of view) says where it lands in the picture, from -1 (left or bottom edge) to 1 (right
+   * or top edge): that is the perspective projection, done by hand. The eight corners
+   * together give the rectangle the box covers in the picture (see pictureBox).
+   * Two corrections follow: the target slides until that rectangle is centred on the free
+   * area, and the distance is scaled until it fills the free area.
+   *
+   * Why the loop repeats: with perspective the near corners of the box grow faster than
+   * the far ones when the camera comes closer, so there is no formula that gives the
+   * answer in one go. Each pass corrects what is left over from the one before, and the
+   * left-over shrinks quickly.
    */
   _fitPose(min, max, azimuth, elevation, drawer = false) {
-    const cam = this.app.camera, t = Math.tan((LENS * DEG) / 2), free = this._free(drawer);
-    const x0 = -1 + (2 * free.left) / free.width, x1 = 1 - (2 * free.right) / free.width;
-    const y0 = -1 + (2 * free.bottom) / free.height, y1 = 1 - (2 * free.top) / free.height;
-    const back = this._direction(azimuth, elevation);                   // from the target towards the camera
+    const camera = this.app.camera;
+    const tanHalfLens = Math.tan((LENS * DEG) / 2);
+    const area = freePicture(this._free(drawer));
+    // the camera's axes: back points from the target to the camera
+    const back = directionFrom(azimuth, elevation);
     const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
     const up = new THREE.Vector3().crossVectors(back, right);
+    // first guess: aim at the middle of the box, from as far away as the box is long
     const target = min.clone().add(max).multiplyScalar(0.5);
-    let dist = min.distanceTo(max);
-    const v = new THREE.Vector3();
-    for (let pass = 0; pass < 20; pass++) {
-      let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-      for (let k = 0; k < 8; k++) {
-        v.set(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z).sub(target).addScaledVector(back, -dist);
-        const depth = Math.max(1e-3, -v.dot(back));
-        const px = v.dot(right) / (depth * t * cam.aspect), py = v.dot(up) / (depth * t);
-        lo = [Math.min(lo[0], px), Math.min(lo[1], py)];
-        hi = [Math.max(hi[0], px), Math.max(hi[1], py)];
-      }
-      const fill = Math.max((hi[0] - lo[0]) / (x1 - x0), (hi[1] - lo[1]) / (y1 - y0));
-      target.addScaledVector(right, ((lo[0] + hi[0]) / 2 - (x0 + x1) / 2) * dist * t * cam.aspect);
-      target.addScaledVector(up, ((lo[1] + hi[1]) / 2 - (y0 + y1) / 2) * dist * t);
-      dist *= Math.min(2, Math.max(0.5, fill / 0.95));
+    let distance = min.distanceTo(max);
+    for (let pass = 0; pass < FIT_PASSES; pass++) {
+      const box = pictureBox(min, max, target, back, right, up, distance, tanHalfLens, camera.aspect);
+      // how far the box fills the free area, across and upwards: the larger one decides
+      const fillAcross = (box.right - box.left) / (area.right - area.left);
+      const fillUp = (box.top - box.bottom) / (area.top - area.bottom);
+      const fill = Math.max(fillAcross, fillUp);
+      // slide the aim so that the middle of the box comes to the middle of the free area
+      const offCentreAcross = (box.left + box.right) / 2 - (area.left + area.right) / 2;
+      const offCentreUp = (box.bottom + box.top) / 2 - (area.bottom + area.top) / 2;
+      target.addScaledVector(right, offCentreAcross * distance * tanHalfLens * camera.aspect);
+      target.addScaledVector(up, offCentreUp * distance * tanHalfLens);
+      // then move nearer or further (at most half or double per pass, to keep it steady)
+      distance *= Math.min(2, Math.max(0.5, fill / FIT_FILL));
     }
-    return { position: target.clone().addScaledVector(back, dist), target };
+    return { position: target.clone().addScaledVector(back, distance), target };
   }
 
   /** The whole tower (or all towers) in view, with the sentence below and the guesses beside it. */
-  overview(duration = 1.3) {
+  overview(duration = TRAVEL_WHOLE) {
     if (!this.trace) return;
-    const b = this.scene.bounds();
-    const p = this._fitPose(b.min.clone().add(tmp.set(0, -6, 0)), b.max.clone().add(tmp.set(14, 4, 4)), WHOLE_AZIMUTH * DEG, WHOLE_ELEVATION * DEG);
+    const bounds = this.scene.bounds();
+    const min = bounds.min.clone();
+    min.y -= WHOLE_VIEW_BELOW;
+    const max = bounds.max.clone();
+    max.x += WHOLE_VIEW_RIGHT;
+    max.y += WHOLE_VIEW_ABOVE;
+    max.z += WHOLE_VIEW_BEHIND;
+    const pose = this._fitPose(min, max, WHOLE_AZIMUTH * DEG, WHOLE_ELEVATION * DEG);
     this.pose = 'overview';
     this.app.rig.setMode('orbit');
-    return this.app.rig.travelToPose(p.position, p.target, duration, 0);
+    return this.app.rig.travelToPose(pose.position, pose.target, duration, 0);
   }
 
   /**
    * Camera pose that frames one floor from a little above: the row of word tiles, some room
    * over it for the lines between words, and room on the right for what the model guesses.
    */
-  _floorPose(l) {
+  _floorPose(floor) {
     const bounds = this.scene.bounds();
-    const floorY = l * DY;
+    const floorY = floor * DY;
     const min = bounds.min.clone().setY(floorY - FLOOR_VIEW_BELOW);
     const max = bounds.max.clone().setY(floorY + FLOOR_VIEW_ABOVE);
     max.x += FLOOR_VIEW_RIGHT;
-    if (this.scene.towers.length > 1) return this._fitPose(min, max, TWO_ROWS_AZIMUTH * DEG, TWO_ROWS_ELEVATION * DEG, true);
-    return this._fitPose(min, max, ONE_ROW_AZIMUTH * DEG, ONE_ROW_ELEVATION * DEG, true);
+    let azimuth = ONE_ROW_AZIMUTH;
+    let elevation = ONE_ROW_ELEVATION;
+    if (this.scene.towers.length > 1) {
+      azimuth = TWO_ROWS_AZIMUTH;
+      elevation = TWO_ROWS_ELEVATION;
+    }
+    return this._fitPose(min, max, azimuth * DEG, elevation * DEG, true);
+  }
+
+  /** Fly to a floor and stay parked there. */
+  _enterFloor(floor, duration = TRAVEL_FLOOR) {
+    const pose = this._floorPose(floor);
+    this.pose = 'floor';
+    this.camFloor = floor;
+    this.app.rig.setMode('orbit');
+    return this.app.rig.travelToPose(pose.position, pose.target, duration, 0);
+  }
+
+  /** Frame what is shown now once more: the current floor, or the whole tower. */
+  _frameAgain(duration) {
+    if (this.pose === 'floor') this._enterFloor(this.floor, duration);
+    else this.overview(duration);
   }
 
   /** Frame the current pose again (after the free screen area has changed). */
   refit() {
     if (!this.visible || !this.lab.active || !this.trace || this.app.rig.mode !== 'orbit') return;
-    if (this.pose === 'floor') this._enterFloor(this.floor, 0.6); else this.overview(0.6);
+    this._frameAgain(TRAVEL_REFIT);
   }
 
-  _enterFloor(l, duration = 1.0) {
-    const p = this._floorPose(l);
-    this.pose = 'floor';
-    this.camFloor = l;
-    this.app.rig.setMode('orbit');
-    return this.app.rig.travelToPose(p.position, p.target, duration, 0);
+  /** Fit again a moment from now. Called many times in a row (a resize), it fits only once. */
+  _refitSoon() {
+    clearTimeout(this._refitTimer);
+    this._refitTimer = setTimeout(() => this.refit(), REFIT_DELAY);
   }
 
   // ----------------------------------------------------------------- floors
 
   /** Go to a floor. From the overview the camera flies in; after that it glides one floor at a time. */
-  setFloor(l, opts) {
+  setFloor(floor, options) {
     this.stopStory();                                          // the viewer has taken over
-    this._setFloor(l, opts);
+    this._setFloor(floor, options);
   }
 
-  _setFloor(l, { animate = true } = {}) {
+  /** The same without ending the story. `animate: false` shows the floor at once. */
+  _setFloor(floor, { animate = true } = {}) {
     if (!this.trace) return;
-    const next = Math.min(this.trace.L, Math.max(0, Math.round(l)));
+    const next = Math.min(this.trace.L, Math.max(0, Math.round(floor)));
     this.playing = false;
     this.floorTarget = next;
     if (!animate) this.scene.floor = next;
-    if (this.pose === 'overview') this._enterFloor(next, animate ? 1.0 : 0.05);
+    if (this.pose === 'overview') this._enterFloor(next, animate ? TRAVEL_FLOOR : TRAVEL_AT_ONCE);
   }
 
-  stepFloor(d) { this.setFloor(this.floor + d); }
+  /** Go up (1) or down (-1) by a number of floors. */
+  stepFloor(step) {
+    this.setFloor(this.floor + step);
+  }
 
   /** A ride is going on (the story, or the plain ride). */
-  get riding() { return this.playing || (!!this.story && !this.story.done); }
+  get riding() {
+    const storyGoing = !!this.story && !this.story.done;
+    return this.playing || storyGoing;
+  }
 
   /**
    * Play / Pause. An example with a story plays it: a ride from floor to floor with one
    * caption each. A trace without one (your own text, a removed head) or `plain` gives a
    * steady ride from the bottom floor to the top.
    */
-  play(rate = 1.6, plain = false) {
+  play(rate = PLAY_RATE, plain = false) {
     if (!this.trace) return;
-    const riding = this.riding;
+    const wasRiding = this.riding;
     this.stopStory();
     this.playing = false;
-    if (riding) return;                                        // it was Pause
-    if (!plain && this.trace.story.length) { this.startStory(); return; }
+    if (wasRiding) return;                                     // it was Pause
+    if (!plain && this.trace.story.length) {
+      this.startStory();
+      return;
+    }
     this.playRate = rate;
-    if (this.floorTarget >= this.trace.L - 1e-3) { this.floorTarget = 0; this.pose = 'overview'; }
-    if (this.pose === 'overview') this._enterFloor(this.floor, 1.0);
+    const atTop = this.floorTarget >= this.trace.L - ARRIVED;
+    if (atTop) {                                               // start again from the bottom
+      this.floorTarget = 0;
+      this.pose = 'overview';
+    }
+    if (this.pose === 'overview') this._enterFloor(this.floor, TRAVEL_FLOOR);
     this.playing = true;
   }
 
@@ -393,7 +532,7 @@ export class TowerView {
     // a step about "every floor" is shown on the whole tower; its floor is only highlighted
     if (step.whole) this.overview(1.2);
     else if (this.pose !== 'floor') this._enterFloor(step.layer, travel);
-    this.caption.innerHTML = `<span>${esc(step.text)}</span>${i < this.story.last ? '<small>click or press a key to take over</small>' : ''}`;
+    this.caption.innerHTML = `<span>${escapeHtml(step.text)}</span>${i < this.story.last ? '<small>click or press a key to take over</small>' : ''}`;
     this.caption.hidden = false;
   }
 
@@ -485,9 +624,9 @@ export class TowerView {
       const points = lines[k].points;
       let previous = null;
       for (let s = 0; s < points.length; s += 3) {
-        tmp.fromArray(points, s);
-        tmp.y += liftY;
-        const here = screenPoint(tmp, this.app.camera, this.app.canvas);
+        worldPoint.fromArray(points, s);
+        worldPoint.y += liftY;
+        const here = screenPoint(worldPoint, this.app.camera, this.app.canvas);
         if (here && previous) {
           const distance = distanceToSegment(x, y, previous, here);
           if (distance < bestDistance) {
@@ -557,6 +696,22 @@ export class TowerView {
 
   // ------------------------------------------------------------------ input
 
+  /** A click on a mark of the ruler goes to that floor. */
+  _onRulerClick(event) {
+    const mark = event.target.closest('[data-f]');
+    if (mark) this.setFloor(Number(mark.dataset.f));
+  }
+
+  /**
+   * Any press of the mouse hands control to the viewer: it ends the story ride.
+   * (Play and Present deal with the ride themselves.)
+   */
+  _onPointerDown(event) {
+    if (!this.story) return;
+    const onOwnButton = event.target.closest?.('#tw-play, #btn-present');
+    if (!onOwnButton) this.stopStory();
+  }
+
   _usable(e) {
     return this.visible && this.lab.active && this.trace && this.app.rig.mode === 'orbit' && !e.target.matches?.('input, textarea, select');
   }
@@ -620,9 +775,9 @@ export class TowerView {
       const s = tr.sentence(k), color = sc.colorOf(k);
       s.tokens.forEach((text, p) => {
         const i = s.start + p;
-        sc.position(i, 0, tmp);
+        sc.position(i, 0, worldPoint);
         const entry = { text: plainToken(text), center: true, size: TEXT, minPx: 7, maxPx: 22, color, token: i };
-        this.words.push({ ...entry, pos: [tmp.x, -3.4, tmp.z + DEPTH / 2], base: 'twr-word', cls: 'twr-word' });
+        this.words.push({ ...entry, pos: [worldPoint.x, -3.4, worldPoint.z + DEPTH / 2], base: 'twr-word', cls: 'twr-word' });
       });
     }
     this.select(sc.selected);
@@ -662,10 +817,10 @@ export class TowerView {
     for (const hint of this.hints) {
       hint.hide = !scene.tilesOn;
       const firstWord = this.trace.at(hint.sentence, 0);
-      scene.position(firstWord, scene.floor, tmp);
+      scene.position(firstWord, scene.floor, worldPoint);
       hint.pos[0] = scene.x0 - ROW_HINT_LEFT;
-      hint.pos[1] = tmp.y + TILE_HEIGHT / 2;
-      hint.pos[2] = tmp.z;
+      hint.pos[1] = worldPoint.y + TILE_HEIGHT / 2;
+      hint.pos[2] = worldPoint.z;
     }
   }
 
@@ -679,9 +834,9 @@ export class TowerView {
     const scene = this.scene;
     const key = this.floorKey;
     const frontRow = scene.towers[0];
-    tmp.set(scene.x0 + scene.span, scene.floor * DY, scene.towerZ[frontRow] + KEY_FRONT);
-    if (!scene.tilesOn) tmp.set(scene.x0 - KEY_LEFT_OF_TOWER, this.trace.L * DY, scene.towerZ[frontRow]);
-    const point = screenPoint(tmp, this.app.camera, this.app.canvas);
+    worldPoint.set(scene.x0 + scene.span, scene.floor * DY, scene.towerZ[frontRow] + KEY_FRONT);
+    if (!scene.tilesOn) worldPoint.set(scene.x0 - KEY_LEFT_OF_TOWER, this.trace.L * DY, scene.towerZ[frontRow]);
+    const point = screenPoint(worldPoint, this.app.camera, this.app.canvas);
     if (!point) {
       key.hidden = true;
       return;
@@ -689,7 +844,7 @@ export class TowerView {
     let html = scene.tilesOn ? KEY_CLOSE_UP : KEY_WHOLE_TOWER;
     const somethingLit = scene.tilesOn && scene.selected >= 0 && scene.litWords().length > 0;
     if (somethingLit) {
-      const word = esc(plainToken(this.trace.tokens[scene.selected].text));
+      const word = escapeHtml(plainToken(this.trace.tokens[scene.selected].text));
       html += `<br><b>Amber</b> = the words “${word}” looks at`;
     }
     const bridgesShown = !scene.tilesOn && scene.towers.length === 2;
@@ -723,10 +878,10 @@ export class TowerView {
     const scene = this.scene;
     for (let n = 0; n < this.meterPairs.length; n++) {
       const pair = this.meterPairs[n];
-      scene.position(pair[0], scene.floor, tmp);
+      scene.position(pair[0], scene.floor, worldPoint);
       scene.position(pair[1], scene.floor, otherPoint);
-      tmp.lerp(otherPoint, METER_PLACE);                     // nearer the back row, where the front tiles do not cover it
-      this.meters.place(n, tmp);
+      worldPoint.lerp(otherPoint, METER_PLACE);                     // nearer the back row, where the front tiles do not cover it
+      this.meters.place(n, worldPoint);
     }
   }
 
@@ -747,10 +902,10 @@ export class TowerView {
   _placeShareLabels() {
     const scene = this.scene;
     for (const label of this.shares) {
-      label.hide = !scene.tilesOn || !scene.tiles.footOf(label.token, tmp);
-      label.pos[0] = tmp.x;
-      label.pos[1] = tmp.y;
-      label.pos[2] = tmp.z + SHARE_FRONT;
+      label.hide = !scene.tilesOn || !scene.tiles.footOf(label.token, worldPoint);
+      label.pos[0] = worldPoint.x;
+      label.pos[1] = worldPoint.y;
+      label.pos[2] = worldPoint.z + SHARE_FRONT;
     }
   }
 
@@ -763,7 +918,7 @@ export class TowerView {
     const scene = this.scene;
     const first = scene.attention.first;
     const note = this.firstNote;
-    const point = first && scene.tilesOn && scene.tiles.footOf(first.token, tmp) ? screenPoint(tmp.setZ(tmp.z + NOTE_FRONT), this.app.camera, this.app.canvas) : null;
+    const point = first && scene.tilesOn && scene.tiles.footOf(first.token, worldPoint) ? screenPoint(worldPoint.setZ(worldPoint.z + NOTE_FRONT), this.app.camera, this.app.canvas) : null;
     if (!point) {
       note.hidden = true;
       return;
@@ -846,11 +1001,11 @@ export class TowerView {
     const area = { top: free.top, bottom: free.height - free.bottom };
     for (let n = 0; n < sentences.length; n++) {
       const lastToken = this.trace.lastOf(sentences[n]);
-      scene.position(lastToken, 0, tmp);
-      tmp.x += scene.tokW[lastToken] / 2 + CARD_GAP;
-      tmp.y = scene.floor * DY;
-      if (scene.tilesOn) tmp.y += TILE_HEIGHT / 2;             // level with the middle of the word tiles
-      const cardTop = this.cards.place(n, tmp, area);
+      scene.position(lastToken, 0, worldPoint);
+      worldPoint.x += scene.tokW[lastToken] / 2 + CARD_GAP;
+      worldPoint.y = scene.floor * DY;
+      if (scene.tilesOn) worldPoint.y += TILE_HEIGHT / 2;             // level with the middle of the word tiles
+      const cardTop = this.cards.place(n, worldPoint, area);
       // the next card belongs to the row behind, which is higher on screen: keep it above this one
       if (cardTop !== null) area.bottom = cardTop;
     }
@@ -919,7 +1074,7 @@ export class TowerView {
     if (!tr) { this.el.innerHTML = '<div class="row muted">Loading the model’s activations…</div>'; this.el.hidden = false; return; }
     const ex = this.lab.index?.examples ?? [];
     const iv = tr.intervention;
-    const pct = (p) => `${Math.round(p * 100)}%`, word = (t) => esc(plainToken(t));
+    const pct = (p) => `${Math.round(p * 100)}%`, word = (t) => escapeHtml(plainToken(t));
     // one line: what was removed and what it did to the answer, or what the clicked attention line is
     const note = iv
       ? `<span>Floor ${iv.layer} · head ${iv.head + 1} removed: <b>${word(iv.before.text)} ${pct(iv.before.p)}</b> → <b>${word(iv.after.text)} ${pct(iv.after.p)}</b>${iv.after.text !== iv.before.text ? ` · ${word(iv.before.text)} now ${pct(iv.beforeNow)}` : ''}</span><button id="tw-reset" title="Back to the untouched model">Reset</button>`
@@ -931,13 +1086,13 @@ export class TowerView {
       if (!example.button) continue;
       const isCurrent = example.id === this.lab.exampleId;
       if (isCurrent) currentHasButton = true;
-      exampleButtons += `<button class="example${isCurrent ? ' active' : ''}" data-example="${esc(example.id)}" aria-pressed="${isCurrent}">${esc(example.title)}</button>`;
+      exampleButtons += `<button class="example${isCurrent ? ' active' : ''}" data-example="${escapeHtml(example.id)}" aria-pressed="${isCurrent}">${escapeHtml(example.title)}</button>`;
     }
     let otherName = '';
     if (!currentHasButton) {
       const entry = this.lab.exampleEntry();
       const name = entry ? entry.title : 'Your text';
-      otherName = `<span id="tw-name" title="What is shown now. More examples are in the More menu.">${esc(name)}</span>`;
+      otherName = `<span id="tw-name" title="What is shown now. More examples are in the More menu.">${escapeHtml(name)}</span>`;
     }
     const playTitle = tr.story.length
       ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.`
@@ -1013,7 +1168,7 @@ export class TowerView {
       for (let k = 0; k < recorded.length; k++) {
         const record = recorded[k];
         const isCurrent = removal && removal.layer === record.layer && removal.head === record.head;
-        removeOptions += `<option value="${k}"${isCurrent ? ' selected' : ''}>Floor ${record.layer} · head ${record.head + 1} · ${esc(record.why)}</option>`;
+        removeOptions += `<option value="${k}"${isCurrent ? ' selected' : ''}>Floor ${record.layer} · head ${record.head + 1} · ${escapeHtml(record.why)}</option>`;
       }
       removeList = `<label title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an amber line, then press Delete.">Remove a head
         <select id="tw-cut" aria-label="Remove an attention head">${removeOptions}</select></label>`;
@@ -1022,7 +1177,7 @@ export class TowerView {
     for (const example of this.lab.index?.examples ?? []) {
       if (example.button) continue;
       const isCurrent = example.id === this.lab.exampleId;
-      moreExamples += `<button role="menuitem" class="${isCurrent ? 'active' : ''}" data-example="${esc(example.id)}" title="${esc(example.sentences[0])}">${esc(example.title)}</button>`;
+      moreExamples += `<button role="menuitem" class="${isCurrent ? 'active' : ''}" data-example="${escapeHtml(example.id)}" title="${escapeHtml(example.sentences[0])}">${escapeHtml(example.title)}</button>`;
     }
     this.moreSection.innerHTML = `
       <div class="more-head">More examples</div>
@@ -1081,12 +1236,12 @@ export class TowerView {
     const bar = (p) => `<i class="bar" style="width:${Math.max(2, Math.min(100, p * 100)).toFixed(0)}%"></i>`;
 
     const guesses = tr.lens(layer, i).map((c) =>
-      `<div class="nb static" style="color:var(--purple)"><span class="dot"></span><span class="l">${esc(showToken(c.text))}</span><span class="s">${(c.p * 100).toFixed(0)}%</span>${bar(c.p)}</div>`).join('');
+      `<div class="nb static" style="color:var(--purple)"><span class="dot"></span><span class="l">${escapeHtml(showToken(c.text))}</span><span class="s">${(c.p * 100).toFixed(0)}%</span>${bar(c.p)}</div>`).join('');
 
     const row = tr.attentionRow(i, layer, sc.head);
     const looks = row
       ? [...row].sort((x, y) => y.w - x.w).slice(0, 4).map((r) =>
-        `<div class="nb" data-i="${r.i}" style="color:${color}"><span class="dot"></span><span class="l">${r.i === i ? 'itself' : esc(showToken(tr.tokens[r.i].text))}</span><span class="s">${(r.w * 100).toFixed(0)}%</span>${bar(r.w)}</div>`).join('')
+        `<div class="nb" data-i="${r.i}" style="color:${color}"><span class="dot"></span><span class="l">${r.i === i ? 'itself' : escapeHtml(showToken(tr.tokens[r.i].text))}</span><span class="s">${(r.w * 100).toFixed(0)}%</span>${bar(r.w)}</div>`).join('')
       : '<div class="note">Floor 0 is the input: no attention yet</div>';
 
     // the same word in another sentence, but only in sentences this example offers in the tower
@@ -1111,7 +1266,7 @@ export class TowerView {
     }
     this.panel.innerHTML = `
       <button class="x" aria-label="Close">×</button>
-      <h2>${esc(plainToken(tok.text))}</h2>
+      <h2>${escapeHtml(plainToken(tok.text))}</h2>
       <div class="cat"><span class="dot" style="color:${color}"></span>sentence ${tok.sentence + 1} · word ${tok.pos + 1} of ${sent.tokens.length} · floor ${layer}</div>
       ${changed}
       <h3 title="The model’s read-out applied to this token on this floor: its five most likely next words.">Next-word guess</h3>
@@ -1146,4 +1301,51 @@ function distanceToSegment(x, y, a, b) {
   let along = ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared;
   along = Math.min(1, Math.max(0, along));
   return Math.hypot(x - (a.x + along * dx), y - (a.y + along * dy));
+}
+
+/**
+ * The direction from a target towards a camera that stands at the given angles (radians):
+ * azimuth is how far round to the side, elevation how far above. The vector has length 1.
+ */
+function directionFrom(azimuth, elevation) {
+  return new THREE.Vector3(Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.cos(azimuth) * Math.cos(elevation));
+}
+
+/**
+ * The free part of the screen in the units of the camera's picture, where -1 and 1 are the
+ * edges: { left, right, bottom, top }. `free` is what _free returns, in pixels.
+ */
+function freePicture(free) {
+  return {
+    left: -1 + (2 * free.left) / free.width,
+    right: 1 - (2 * free.right) / free.width,
+    bottom: -1 + (2 * free.bottom) / free.height,
+    top: 1 - (2 * free.top) / free.height,
+  };
+}
+
+/**
+ * The rectangle that the box min..max covers in the picture of a camera that looks at
+ * `target` from `distance` away: { left, right, bottom, top }, where -1 and 1 are the edges
+ * of the picture. `right`, `up` and `back` are the camera's three axes.
+ */
+function pictureBox(min, max, target, back, right, up, distance, tanHalfLens, aspect) {
+  const box = { left: Infinity, right: -Infinity, bottom: Infinity, top: -Infinity };
+  for (const x of [min.x, max.x]) {
+    for (const y of [min.y, max.y]) {
+      for (const z of [min.z, max.z]) {
+        // the corner as seen from the camera, which stands at target + back * distance
+        corner.set(x, y, z).sub(target).addScaledVector(back, -distance);
+        const depth = Math.max(NEAREST_DEPTH, -corner.dot(back));
+        // perspective: the further away a corner is, the nearer it lands to the middle
+        const across = corner.dot(right) / (depth * tanHalfLens * aspect);
+        const upwards = corner.dot(up) / (depth * tanHalfLens);
+        box.left = Math.min(box.left, across);
+        box.right = Math.max(box.right, across);
+        box.bottom = Math.min(box.bottom, upwards);
+        box.top = Math.max(box.top, upwards);
+      }
+    }
+  }
+  return box;
 }
