@@ -58,15 +58,27 @@ check('the trace says where the answer appears, and it is where the guesses say:
 
 await page.waitForFunction((f) => { const t = neuroscape.lab.tower; return t.story?.done && Math.abs(t.scene.floor - f) < 0.02; }, { timeout: 12000 }, truth.floor).catch(() => {});
 const arrived = await look();
+// The words are drawn inside the 3D picture, so the test cannot read them as text. Instead it
+// checks that every token has a tile with its word, and that pointing at the middle of each
+// tile on screen picks exactly that token.
 const onScreen = await ev(() => {
+  const t = neuroscape.lab.tower, sc = t.scene, tr = t.trace, cam = neuroscape.camera;
   const vis = (e) => e.style.display !== 'none' && e.getBoundingClientRect().width > 0;
-  const words = [...document.querySelectorAll('#labels div.twr-word')].filter(vis).map((e) => e.textContent);
+  const picked = [], inView = [];
+  for (const word of sc.tiles.words) {
+    const v = sc.tiles.centreOf(word.token, cam.position.clone()).project(cam);
+    const x = (v.x * 0.5 + 0.5) * innerWidth, y = (-v.y * 0.5 + 0.5) * innerHeight;
+    inView.push(x > 0 && x < innerWidth && y > 60 && y < innerHeight - document.getElementById('dock').offsetHeight);
+    picked.push(t.pick(x, y)?.token);
+  }
   const guess = [...document.querySelectorAll('#labels div.twr-guess')].filter(vis).map((e) => ({ text: e.textContent, y: e.getBoundingClientRect().y }));
-  return { words: [...new Set(words)].join(' '), guess };
+  return { words: sc.tiles.words.map((w) => w.text).join(' '), tilesShown: sc.tiles.group.visible, picked, inView, want: tr.sentence(0).tokens.map((_, p) => p), guess,
+    label: document.getElementById('scene').getAttribute('aria-label') };
 });
 check('with no interaction the ride reaches the floor where the answer appears within 10 seconds of the page load', arrived.ms < 10000 && arrived.floor === truth.floor && arrived.story?.done && !arrived.riding, { ms: arrived.ms, arrived });
 check('it stops there with that floor’s caption; the last caption has no "take over" hint', arrived.caption === 'Tokyo becomes the top guess at floor 24 and stays.' && arrived.hint === null && arrived.now === String(truth.floor) && arrived.play === 'Play' && arrived.question === 'What word comes next?', arrived);
-check('the sentence and the guess on that floor are on screen: Tokyo 70%', onScreen.words === 'The capital of Japan is' && onScreen.guess.some((g) => g.text === `Tokyo ${Math.round(truth.p * 100)}%`), onScreen);
+check('the sentence is on screen as word tiles, each one where the pointer finds it', onScreen.words === 'The capital of Japan is' && onScreen.tilesShown && onScreen.inView.every(Boolean) && onScreen.picked.join() === onScreen.want.join() && onScreen.label.endsWith('The capital of Japan is'), onScreen);
+check('the guess on that floor is on screen: Tokyo 70%', onScreen.guess.some((g) => g.text === `Tokyo ${Math.round(truth.p * 100)}%`), onScreen);
 await page.screenshot({ path: `${shots}e2e-first-arrived.png` });
 await sleep(2500);
 const later = await look();

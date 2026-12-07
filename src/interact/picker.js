@@ -26,11 +26,16 @@ export class Picker {
     this.imagesVisible = () => true;
   }
 
-  pick(clientX, clientY) {
+  /** The ray from the camera through a point of the page (in CSS pixels). */
+  ray(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
     ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const { origin: o, direction: d } = this.raycaster.ray;
+    return this.raycaster.ray;
+  }
+
+  pick(clientX, clientY) {
+    const { origin: o, direction: d } = this.ray(clientX, clientY);
     this.camera.getWorldDirection(fwd);
     const cosView = d.dot(fwd);                    // converts distance along the ray to view depth
 

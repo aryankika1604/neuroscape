@@ -8,6 +8,9 @@
 // Everything measured is drawn on top of that frame, one visual channel per quantity:
 //   glow of a sphere, and thickness + brightness of the column below it
 //        how far the token's state turned since the floor below (0 .. trace.turnScale degrees)
+//   close up, the floor in focus shows word tiles instead (tiles.js): the same value is
+//        the brightness of a tile and how far it is lifted off the floor. This lift is the
+//        one place where height inside a floor is data; it is much smaller than a floor.
 //   arcs on the current floor, into the selected token
 //        thickness = share of that token's attention (one head, or the mean of all heads);
 //        the pulse travels from the token looked at to the token looking
@@ -29,6 +32,7 @@ import {
   floorVertex, floorFragment, tokenVertex, tokenFragment, columnVertex, columnFragment, ringVertex, ringFragment,
 } from '../shaders/tower.glsl.js';
 import { continuesWord, plainToken } from './trace.js';
+import { WordTiles } from './tiles.js';
 import { SENTENCE_COLORS } from './tokenScene.js';
 
 export const DY = 7;                  // world units between two floors
@@ -133,6 +137,12 @@ export class TowerScene {
     this.arcs.mesh.renderOrder = 4;
     this.group.add(this.arcs.mesh);
 
+    // close up, the floor in focus shows word tiles and the spheres are not drawn
+    this.tiles = new WordTiles(this.lightDir);
+    this.group.add(this.tiles.group);
+    this.tilesOn = false;           // set by the view: true while the camera is parked at a floor
+    this._tileKey = '';
+
     this.floors = null;
     this.spheres = null;
     this.columns = null;
@@ -208,6 +218,7 @@ export class TowerScene {
     }
     this.floors = this.spheres = this.columns = this.bridges = null;
     this.bridgeList = [];
+    this.tiles.dispose();
   }
 
   /** Choose which sentences are drawn. Each gets its own tower; they never share space. */
@@ -293,17 +304,58 @@ export class TowerScene {
     this.spheres.geometry.attributes.aGlow.needsUpdate = true;
     this.columns.commit(nc);
     this.space.count = np;
+    this.tiles.setWords(this._tileWords());
     this._arcKey = '';
     this._bridgeKey = '';
     this._pickKey = '';
+    this._tileKey = '';
+  }
+
+  /** One entry per token that is shown: what the word tiles need to know about it. */
+  _tileWords() {
+    const trace = this.trace;
+    const words = [];
+    for (const k of this.towers) {
+      const isGhost = this.ghost?.sentence === k;
+      const color = new THREE.Color(SENTENCE_COLORS[(isGhost ? 0 : k) % SENTENCE_COLORS.length]);
+      if (isGhost) color.multiplyScalar(GHOST_DIM);
+      const sentence = trace.sentence(k);
+      for (let p = 0; p < sentence.tokens.length; p++) {
+        const token = sentence.start + p;
+        words.push({
+          token,
+          text: plainToken(sentence.tokens[p]),
+          x: this.tokX[token] + this.x0,
+          z: this.towerZ[k],
+          width: this.tokW[token],
+          color,
+        });
+      }
+    }
+    return words;
+  }
+
+  /** Give every tile the change value of its token on a floor. */
+  _updateTiles(layer) {
+    const shares = [];
+    for (const word of this.tiles.words) {
+      shares.push(this.trace.changeShare(layer, word.token));
+    }
+    this.tiles.setShares(shares);
   }
 
   /**
-   * How far token i turned on its way up to `layer`, as a share of the trace's one scale
-   * (0 = not at all, 1 = the full scale). Floor 0 is the input: nothing is below it.
-   * The first token of a sentence can exceed the scale it was left out of; it is then drawn at 1.
+   * Where a line to token i on a floor should end: the top of its tile if that floor is
+   * showing tiles, otherwise the centre of its sphere.
    */
-  changeShare(i, layer) { return layer < 1 ? 0 : Math.min(1, this.trace.turn(layer, i) / this.trace.turnScale); }
+  anchor(i, layer, out = new THREE.Vector3()) {
+    const onTileFloor = this.tilesOn && layer === Math.round(this.floor);
+    if (onTileFloor && this.tiles.topOf(i, out)) return out;
+    return this.position(i, layer, out);
+  }
+
+  /** How much token i changed on its way up to `layer`, 0..1 (see Trace.changeShare). */
+  changeShare(i, layer) { return this.trace.changeShare(layer, i); }
 
   /** Emitted light of token i's sphere on a floor, 0..1. */
   _glow(i, layer) { return this.changeShare(i, layer); }
@@ -379,7 +431,7 @@ export class TowerScene {
     const row = sel >= 0 && this.shown(sel) ? tr.attentionRow(sel, layer, this.head) : null;
     if (!row) { this.arcs.commit(0); return; }
     const pts = new Float32Array((ARC_SEG + 1) * 3);
-    this.position(sel, layer, b);
+    this.anchor(sel, layer, b);
     let n = 0;
     for (const { i, w } of row.filter((r) => r.w >= ARC_MIN).sort((x, y) => y.w - x.w).slice(0, this.arcs.maxTubes)) {
       const self = i === sel;
@@ -389,7 +441,7 @@ export class TowerScene {
         c.copy(b).x += 0.9;
         sampleBezier(a, s3.copy(b).setY(b.y + 4.4), c, ARC_SEG, pts);
       } else {
-        this.position(i, layer, a);
+        this.anchor(i, layer, a);
         const len = a.distanceTo(b);
         c.addVectors(a, b).multiplyScalar(0.5);
         c.y += Math.min(4.6, 1.5 + 0.2 * len);                 // stays below the floor above
@@ -418,22 +470,41 @@ export class TowerScene {
     this.lightDir.set(-0.35, 0.55, 1).applyQuaternion(this.camera.quaternion).normalize();
 
     const whole = Math.round(this.floor);
-    // Spheres outside the drawn range must not be picked either. The Picker skips entries
+
+    // Close up, the floor in focus shows word tiles; the spheres and columns are for the whole tower.
+    this.tiles.group.visible = this.tilesOn;
+    this.spheres.visible = !this.tilesOn;
+    this.columns.mesh.visible = !this.tilesOn;
+    this.tiles.group.position.y = this.floor * DY;             // the tiles travel with the viewer
+    const tileKey = `${whole}|${this.towers.join()}`;
+    if (tileKey !== this._tileKey) {
+      this._tileKey = tileKey;
+      this._updateTiles(whole);                                // values of whole floors only: nothing is blended
+    }
+    const hoveredToken = this.hovered && this.hovered.layer === whole ? this.hovered.token : -1;
+    this.tiles.setMarks(this.selected, hoveredToken);
+
+    // Spheres that are not drawn must not be picked either. The Picker skips entries
     // of kind 1 when told to (it uses that for hidden images); the same flag is used here.
-    const pickKey = `${whole}|${this.slab}|${this.space.count}`;
+    const pickKey = `${whole}|${this.slab}|${this.space.count}|${this.tilesOn}`;
     if (pickKey !== this._pickKey) {
       this._pickKey = pickKey;
-      for (let n = 0; n < this.space.count; n++) this.space.kind[n] = Math.abs(this.pickLayer[n] - whole) > this.slab ? 1 : 0;
+      for (let n = 0; n < this.space.count; n++) {
+        const outsideSlab = Math.abs(this.pickLayer[n] - whole) > this.slab;
+        this.space.kind[n] = this.tilesOn || outsideSlab ? 1 : 0;
+      }
     }
-    const arcKey = `${whole}|${this.selected}|${this.head}`;
+    const arcKey = `${whole}|${this.selected}|${this.head}|${this.tilesOn}`;
     if (arcKey !== this._arcKey) { this._arcKey = arcKey; this._rebuildArcs(whole); }
     this.arcs.material.uniforms.uTime.value = time;
     const bridgeKey = `${this.towers.join()}|${this.selected >= 0 ? tr.tokens[this.selected].id : -1}`;
     if (bridgeKey !== this._bridgeKey) { this._bridgeKey = bridgeKey; this._rebuildBridges(); }
-    this._ring(this.selRing, this.selected >= 0 && this.shown(this.selected) ? { token: this.selected, layer: whole } : null);
+    // On spheres, selection and hover are rings. On tiles they are frames (see setMarks above).
+    const rings = !this.tilesOn;
+    this._ring(this.selRing, rings && this.selected >= 0 && this.shown(this.selected) ? { token: this.selected, layer: whole } : null);
     const h = this.hovered;
-    this._ring(this.hoverRing, h && !(h.token === this.selected && h.layer === whole) ? h : null);
-    this._ring(this.arcRing, this.arcFrom >= 0 && this.shown(this.arcFrom) ? { token: this.arcFrom, layer: whole } : null);
+    this._ring(this.hoverRing, rings && h && !(h.token === this.selected && h.layer === whole) ? h : null);
+    this._ring(this.arcRing, rings && this.arcFrom >= 0 && this.shown(this.arcFrom) ? { token: this.arcFrom, layer: whole } : null);
   }
 
   _ring(mesh, at) {

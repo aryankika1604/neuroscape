@@ -25,11 +25,16 @@ const ev = (fn, ...a) => page.evaluate(fn, ...a);
 const results = {};
 const check = (name, ok, detail = '') => { results[name] = ok ? 'PASS' : `FAIL ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`; };
 const floorNow = () => ev(() => neuroscape.lab.tower.floor);
-// screen position of the sphere of token `i` on floor `l`
+// screen position of the sphere of token `i` on floor `l` (spheres are drawn on the whole tower)
 const screenOf = (i, l) => ev((i, l) => {
   const v = neuroscape.lab.tower.scene.position(i, l).project(neuroscape.camera);
   return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
 }, i, l);
+// screen position of the middle of the word tile of token `i` (tiles are drawn close up, on the floor in focus)
+const tileAt = (i) => ev((i) => {
+  const v = neuroscape.lab.tower.scene.tiles.centreOf(i, neuroscape.camera.position.clone()).project(neuroscape.camera);
+  return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
+}, i);
 
 // A plain visit plays the "capital" example by itself; that is tested in e2e_first.mjs.
 // A link that names an example opens it and waits for the viewer, which is what this file needs.
@@ -105,24 +110,36 @@ const hov = await ev(() => neuroscape.lab.tower.scene.hovered);
 await page.mouse.click(far.x, far.y); await sleep(1700);
 const picked1 = await ev(() => ({ sel: neuroscape.lab.tower.scene.selected, floor: neuroscape.lab.tower.floor, pose: neuroscape.lab.tower.pose }));
 check('picking from the overview returns the right (token, layer)', hov && hov.token === 3 && hov.layer === 20 && picked1.sel === 3 && picked1.floor === 20 && picked1.pose === 'floor', { hov, picked1 });
-// and close up
-const near = await screenOf(5, 22);
+// and close up, where the floor in focus shows word tiles instead of spheres
+const tiles = await ev(() => { const sc = neuroscape.lab.tower.scene, tr = neuroscape.lab.trace;
+  return { on: sc.tilesOn, tiles: sc.tiles.group.visible, spheres: sc.spheres.visible, columns: sc.columns.mesh.visible, count: sc.tiles.mesh.count, T: tr.sentence(0).tokens.length,
+    text: sc.tiles.words.map((w) => w.text).join(' '), y: sc.tiles.group.position.y, label: document.getElementById('scene').getAttribute('aria-label') }; });
+check('close up: one word tile per token on the floor in focus, and no spheres', tiles.on && tiles.tiles && !tiles.spheres && !tiles.columns && tiles.count === tiles.T && tiles.text === 'The fish erman sat on the river bank' && Math.abs(tiles.y - 20 * 7) < 0.05 && tiles.label.endsWith('The fisherman sat on the river bank'), tiles);
+const near = await tileAt(5);
+await page.mouse.move(near.x, near.y); await sleep(250);
+const hovTile = await ev(() => neuroscape.lab.tower.scene.hovered);
 await page.mouse.click(near.x, near.y); await sleep(900);
-const picked2 = await ev(() => ({ sel: neuroscape.lab.tower.scene.selected, floor: neuroscape.lab.tower.floor }));
-check('picking close up returns the right (token, layer)', picked2.sel === 5 && picked2.floor === 22, picked2);
+const picked2 = await ev(() => { const sc = neuroscape.lab.tower.scene; return { sel: sc.selected, floor: neuroscape.lab.tower.floor, marks: Array.from(sc.tiles.markAttribute.array) }; });
+check('picking a word tile returns the right (token, layer); the selected tile gets a frame', hovTile && hovTile.token === 5 && hovTile.layer === 20 && picked2.sel === 5 && picked2.floor === 20 && picked2.marks.join('') === '00000200', { hovTile, picked2 });
+// the corners of a wide tile can be picked too, and the gap between two tiles cannot
+const edges = await ev(() => { const t = neuroscape.lab.tower, sc = t.scene, cam = neuroscape.camera, word = sc.tiles.words[2];     // "erman"
+  const at = (dx, dy) => { const v = sc.tiles.centreOf(2, cam.position.clone()); v.x += dx; v.y += dy; v.project(cam); return t.pick((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight); };
+  const half = (word.width - 0.3) / 2;
+  return { inside: at(half - 0.2, 1.2), below: at(-half + 0.2, -1.2), gap: at(-word.width / 2, 0), above: at(0, 2.0) }; });
+check('a tile is picked anywhere on its face, not only near its middle', edges.inside?.token === 2 && edges.below?.token === 2 && edges.gap === null && edges.above?.token === undefined, edges);
 const miss = await ev(() => neuroscape.lab.tower.pick(innerWidth - 40, 200));
 check('picking empty space returns nothing', miss === null, miss);
 
 // ------------------------------------------------------------ ruler
 const ruler = await ev(() => ({ n: document.querySelectorAll('#ruler [data-f]').length, now: document.querySelector('#ruler .now')?.dataset.f, top: document.querySelector('#ruler [data-f]').dataset.f }));
-check('ruler: floors 0 to 28 with the current one marked', ruler.n === 29 && ruler.now === '22' && ruler.top === '28', ruler);
+check('ruler: floors 0 to 28 with the current one marked', ruler.n === 29 && ruler.now === '20' && ruler.top === '28', ruler);
 await page.click('#ruler [data-f="7"]');
 const mid = []; for (let k = 0; k < 6; k++) { await sleep(60); mid.push(await ev(() => neuroscape.lab.tower.scene.floor)); }
 await sleep(1600);
 const afterRuler = await ev(() => ({ floor: neuroscape.lab.tower.floor, shown: neuroscape.lab.tower.scene.floor, now: document.querySelector('#ruler .now')?.dataset.f, text: document.getElementById('tw-floor').textContent,
   camY: neuroscape.rig.controls.target.y, cam: neuroscape.lab.tower.camFloor }));
 check('clicking the ruler travels to that floor with easing (not a jump)', afterRuler.floor === 7 && Math.abs(afterRuler.shown - 7) < 0.01 && afterRuler.now === '7' && afterRuler.text === 'Floor 7 of 28'
-  && mid.some((f) => f > 7.2 && f < 21.8) && Math.abs(afterRuler.cam - 7) < 0.01, { afterRuler, mid });
+  && mid.some((f) => f > 7.2 && f < 19.8) && Math.abs(afterRuler.cam - 7) < 0.01, { afterRuler, mid });
 
 // ------------------------------------------------------------ keys
 await page.focus('#scene');
@@ -193,20 +210,29 @@ const enc = await ev(() => {
     const r = v.set(A[k * apt * 3], A[k * apt * 3 + 1], A[k * apt * 3 + 2]).distanceTo(v.clone().fromArray(arc.points, 0));
     arcErr = Math.max(arcErr, Math.abs(r - Math.max(0.03, 0.5 * w)));
     if (!arc.self) {     // the tube starts at the token looked at and ends at the token looking
-      endErr = Math.max(endErr, sc.position(arc.from, 9).distanceTo(v.clone().fromArray(arc.points, 0)), sc.position(sel, 9).distanceTo(v.clone().fromArray(arc.points, arc.points.length - 3)));
+      endErr = Math.max(endErr, sc.anchor(arc.from, 9).distanceTo(v.clone().fromArray(arc.points, 0)), sc.anchor(sel, 9).distanceTo(v.clone().fromArray(arc.points, arc.points.length - 3)));
     }
   });
   return { glowErr, colErr, glow0, monotone: radii.every((r, k) => k === 0 || r[1] >= radii[k - 1][1] - 1e-6), thin: radii[0], thick: radii[radii.length - 1],
     arcs: sc.arcs.count, want: want.length, rowSum: row.reduce((s, r) => s + r.w, 0), arcErr, endErr, self: sc.arcList.filter((a) => a.self).length, selfW: row[row.length - 1].w,
     first: row[0].w, speed: sc.arcs.material.uniforms.uSpeed.value, legend: document.getElementById('twlegend').textContent.replace(/\s+/g, ' ').trim(),
-    ring: sc.selRing.visible && sc.selRing.position.distanceTo(sc.position(sel, 9)) < 1e-6 };
+    ring: !sc.selRing.visible && sc.tiles.markAttribute.array[sc.tiles.indexOf(sel)] === 2,
+    // word tiles on floor 9: brightness and lift are the same change value, on the same scale
+    tileErr: Math.max(...sc.tiles.words.map((w, n) => Math.abs(sc.tiles.shares[n] - Math.min(1, tr.turn(9, w.token) / tr.turnScale)))),
+    shareErr: Math.max(...sc.tiles.words.map((w, n) => Math.abs(sc.tiles.shareAttribute.array[n] - sc.tiles.shares[n]))),
+    liftErr: Math.max(...sc.tiles.words.map((w, n) => { const m = neuroscape.camera.matrix.clone(); sc.tiles.mesh.getMatrixAt(n, m); return Math.abs(m.elements[13] - (0.15 + 1.6 * sc.tiles.shares[n] + 1.4)); })),
+    xErr: Math.max(...sc.tiles.words.map((w, n) => { const m = neuroscape.camera.matrix.clone(); sc.tiles.mesh.getMatrixAt(n, m); return Math.abs(m.elements[12] - sc.position(w.token, 9).x) + Math.abs(m.elements[14] - sc.position(w.token, 9).z); })),
+    scale: tr.turnScale, later: tr.meta.change.laterMaxDeg, shares: Array.from(sc.tiles.shares).map((x) => +x.toFixed(2)) };
 });
+const floor1 = await ev(() => { const t = neuroscape.lab.tower; t.setFloor(1, { animate: false }); return new Promise((res) => setTimeout(() => { const out = Array.from(t.scene.tiles.shares); t.setFloor(9, { animate: false }); setTimeout(() => res(out), 500); }, 500)); });
+check('word tiles: brightness and lift = the same change value; where a tile stands is still only word order', enc.tileErr < 1e-6 && enc.shareErr < 1e-6 && enc.liftErr < 1e-5 && enc.xErr < 1e-5 && enc.shares.some((x) => x > 0.05 && x < 0.95), enc);
+check('the scale comes from floors 2 to 28, and floor 1 is drawn at full', enc.scale === enc.later && enc.scale > 30 && enc.scale < 70 && floor1.length === 8 && floor1.every((x) => x === 1), { scale: enc.scale, floor1 });
 check('glow of every sphere = how far the token turned, on the one scale', enc.glowErr < 1e-6 && enc.glow0 === 0, enc);
 check('column thickness = the same change (thin when still, thick when it turned)', enc.colErr < 1e-4 && enc.monotone && enc.thick[1] > enc.thin[1] * 2, enc);
 check('arcs: one per attended token, thickness = attention share, running into the selected token', enc.arcs === enc.want && enc.arcs >= 2 && enc.arcErr < 1e-4 && enc.endErr < 1e-4 && Math.abs(enc.rowSum - 1) < 0.03 && enc.self === (enc.selfW >= 0.02 ? 1 : 0) && enc.speed > 0, enc);
-check('the legend gives the scale and says the arcs are an average', /0°–9\d°/.test(enc.legend) && enc.legend.includes('average of 16 heads') && enc.legend.includes('First word: not used to set the scale'), enc.legend);
-const glowAfter = await ev(() => { const t = neuroscape.lab.tower; t.select(2); return Array.from(t.scene.sphereGlow.slice(0, t.scene.spheres.count)); });
-check('selecting a token changes no brightness: selection is a ring', enc.ring && glowBefore.length === glowAfter.length && glowBefore.every((g, k) => g === glowAfter[k]));
+check('the legend gives the scale and says the arcs are an average', /0°–\d\d°/.test(enc.legend) && enc.legend.includes('average of 16 heads') && enc.legend.includes('First word: not used to set the scale'), enc.legend);
+const glowAfter = await ev(() => { const t = neuroscape.lab.tower; t.select(2); return { glow: Array.from(t.scene.sphereGlow.slice(0, t.scene.spheres.count)), shares: Array.from(t.scene.tiles.shareAttribute.array) }; });
+check('selecting a token changes no brightness: selection is a frame on a tile and a ring on a sphere', enc.ring && glowBefore.length === glowAfter.glow.length && glowBefore.every((g, k) => g === glowAfter.glow[k]) && glowAfter.shares.every((x, n) => Math.abs(x - enc.shares[n]) < 0.006));
 
 // floor 0 has no attention, and says so
 await ev(() => { neuroscape.lab.tower.select(neuroscape.lab.trace.lastOf(0)); neuroscape.lab.tower.setFloor(0); }); await sleep(1100);
@@ -248,7 +274,7 @@ await page.screenshot({ path: `${shots}e2e-tower-guesses.png` });
 await ev(() => neuroscape.lab.loadExample('bank')); await sleep(900);
 check('no drawer until a token is clicked', await ev(() => document.getElementById('panel').hidden));
 await ev(() => neuroscape.lab.tower.setFloor(9, { animate: false })); await sleep(700);
-const bankAt = await screenOf(7, 9);
+const bankAt = await tileAt(7);
 await page.mouse.click(bankAt.x, bankAt.y); await sleep(400);
 const drawer = await ev(() => { const p = document.getElementById('panel'), tr = neuroscape.lab.trace;
   return { open: !p.hidden, title: p.querySelector('h2')?.textContent, where: p.querySelector('.cat')?.textContent, heads: [...p.querySelectorAll('h3')].map((h) => h.textContent),
@@ -261,7 +287,7 @@ check('the drawer has no paragraphs, only one-line notes', drawer.paragraphs ===
 await page.screenshot({ path: `${shots}e2e-tower-drawer.png` });
 await page.keyboard.press('Escape'); await sleep(200);
 check('Esc closes the drawer and keeps the selection', await ev(() => document.getElementById('panel').hidden && neuroscape.lab.tower.scene.selected === 7));
-const noTwin = await screenOf(3, 9);
+const noTwin = await tileAt(3);
 await page.mouse.click(noTwin.x, noTwin.y); await sleep(300);
 check('a word that is in no other sentence gets no "same word" section', await ev(() => !document.getElementById('panel').hidden && document.querySelectorAll('#panel .twin').length === 0 && document.querySelector('#panel h2').textContent === 'sat'));
 await page.keyboard.press('Escape');
@@ -314,8 +340,8 @@ const slab = await ev(() => { const t = neuroscape.lab.tower, sc = t.scene, k = 
   let drawn = new Set(), flagged = 0; for (let n = 0; n < sc.space.count; n++) { if (k[n] === 0) drawn.add(sc.pickLayer[n]); else flagged++; }
   return { slab: sc.slab, half: sc.cut.value.y / 7, centre: sc.cut.value.x / 7, drawn: [...drawn].sort((a, b) => a - b), flagged, dim: sc.tokenMaterial.uniforms.uDim.value,
     guesses: t.guesses.filter((g) => !g.hide).map((g) => g.layer).sort((a, b) => a - b).join() }; });
-check('close up, floors 8 to 10 are drawn and the rest are hidden, not dimmed', slab.slab === 1 && Math.abs(slab.half - 1.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '8,9,10' && slab.dim === 1 && slab.guesses === '8,8,8,9,9,9,10,10,10', slab);
-const twin = await screenOf(14, 9);            // "bank" of the second sentence
+check('close up, floors 8 to 10 are drawn and the rest are hidden, not dimmed; no sphere can be picked there', slab.slab === 1 && Math.abs(slab.half - 1.35) < 0.05 && Math.abs(slab.centre - 9) < 0.01 && slab.drawn.join() === '' && slab.dim === 1 && slab.guesses === '8,8,8,9,9,9,10,10,10', slab);
+const twin = await tileAt(14);                 // "bank" of the second sentence
 await page.mouse.click(twin.x, twin.y); await sleep(500);
 check('a token in another tower can be clicked', await ev(() => neuroscape.lab.tower.scene.selected === 14 && document.querySelector('#panel h2').textContent === 'bank' && document.querySelector('#panel .cat').textContent.includes('sentence 2')));
 await page.screenshot({ path: `${shots}e2e-tower-compare-floor.png` });
@@ -373,8 +399,8 @@ await ev(() => neuroscape.lab.tower.setCompare(false)); await sleep(1300);
 // ------------------------------------------------------------ one key hides every control
 await page.focus('#scene'); await page.keyboard.press('p'); await sleep(900);
 const present = await ev(() => { const gone = (id) => getComputedStyle(document.getElementById(id)).display === 'none';
-  return { cls: document.body.classList.contains('present'), gone: ['topbar', 'dock', 'ruler', 'twlegend'].map(gone), labels: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none').length, tower: neuroscape.lab.tower.scene.group.visible }; });
-check('P hides all controls (and asks for full screen); the scene and its words stay', present.cls && present.gone.every(Boolean) && present.labels > 0 && present.tower, present);
+  return { cls: document.body.classList.contains('present'), gone: ['topbar', 'dock', 'ruler', 'twlegend'].map(gone), labels: [...document.querySelectorAll('#labels div.twr-word')].filter((e) => e.style.display !== 'none').length, tiles: neuroscape.lab.tower.scene.tiles.group.visible, tower: neuroscape.lab.tower.scene.group.visible }; });
+check('P hides all controls (and asks for full screen); the scene and its words stay', present.cls && present.gone.every(Boolean) && (present.labels > 0 || present.tiles) && present.tower, present);
 await page.screenshot({ path: `${shots}e2e-tower-present.png` });
 await page.keyboard.press('ArrowUp'); await sleep(700);
 check('the tower still answers to the keyboard while presenting', await ev(() => neuroscape.lab.tower.pose === 'floor'));
@@ -438,7 +464,7 @@ const arcAt = await ev(() => { const sc = neuroscape.lab.tower.scene, arc = sc.a
   return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, n: sc.arcList.length }; });
 await page.mouse.click(arcAt.x, arcAt.y); await sleep(500);
 const picked = await ev(() => { const t = neuroscape.lab.tower; return { sel: t.arcSel, head: t.scene.head, ring: t.scene.arcRing.visible, note: document.querySelector('#context .row.note')?.textContent.replace(/\s+/g, ' ').trim(), drawer: document.getElementById('panel').hidden }; });
-check('clicking an arc picks the head that carries most of it (floor 4: head 11, 71%)', picked.sel && picked.sel.head === 10 && picked.sel.layer === 4 && picked.head === 10 && picked.ring && picked.note.startsWith('Head 11 carries 71% of this look') && picked.drawer, picked);
+check('clicking an arc picks the head that carries most of it (floor 4: head 11, 71%)', picked.sel && picked.sel.head === 10 && picked.sel.layer === 4 && picked.head === 10 && picked.note.startsWith('Head 11 carries 71% of this look') && picked.drawer, picked);
 await page.keyboard.press('Delete');
 await page.waitForFunction(() => neuroscape.lab.trace.intervention, { timeout: 20000 }); await sleep(1500);
 const del = await ev(() => { const iv = neuroscape.lab.trace.intervention; return { layer: iv.layer, head: iv.head, before: iv.before, after: iv.after, note: document.querySelector('#context .row.note').textContent.replace(/\s+/g, ' ').trim() }; });
@@ -494,7 +520,7 @@ await sleep(1500);
 const own = await ev(() => { const t = neuroscape.lab.tower, tr = t.trace;
   return { kind: neuroscape.lab.kind, sentences: tr.meta.sentences.length, spheres: t.scene.spheres.count, T: tr.sentence(0).tokens.length, story: tr.story.length === 0, compare: document.getElementById('tw-compare').disabled,
     option: document.getElementById('tw-example').selectedOptions[0].textContent, scale: tr.turnScale, guesses: t.guesses.length }; });
-check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 60 && own.guesses === 29, own);
+check('"Your text" (More menu): a typed sentence is run by the local model and drawn as a tower', canType && own.kind === 'tower' && own.sentences === 2 && own.spheres === own.T * 29 && own.option === 'Your text' && own.scale > 20 && own.guesses === 29, own);
 check('a typed sentence has no story (nothing was checked for it) but can be compared', own.story && !own.compare, own);
 await page.keyboard.press('Escape'); await sleep(200);
 check('Esc closes the text row', await ev(() => !document.getElementById('tw-text')));

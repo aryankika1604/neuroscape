@@ -91,6 +91,11 @@ def main():
     check(bool((deg[:, 1:] <= summary["scaleDeg"]).all()), "no non-first token is clipped by the scale")
     check(deg[0, 1:].min() > deg[1:, 1:].max(),
           f"layer 1 is the largest step for every non-first token ({deg[0, 1:].min():.0f}-{deg[0, 1:].max():.0f} degrees; later at most {deg[1:, 1:].max():.0f})")
+    later_max = float(deg[1:, 1:].max())
+    check(summary["laterMaxDeg"] == round(later_max, 1),
+          f"the scale the viewer draws with is the largest angle on layers 2..{L} among non-first tokens: {later_max:.1f} degrees")
+    check(bool((deg[0] > summary["laterMaxDeg"]).all()),
+          "on layer 1 every token turns more than that, so floor 1 is drawn at full")
     still = summary["firstStill"]
     check(still is not None and still[0] <= 4 and still[1] >= 26 and bool((deg[still[0] - 1:still[1], 0] < FROZEN_DEG).all()),
           f"the first token turns less than {FROZEN_DEG:g} degree per layer on layers {still[0]}..{still[1]}" if still else "the first token has a still range")

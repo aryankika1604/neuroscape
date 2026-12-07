@@ -124,3 +124,15 @@ Every number below comes from running the real model; none is made up.
 - A link that names something (an example, a floor, compare) opens exactly that and does not autoplay.
 - The glide between floors is only animation. No number is ever blended between two floors.
 - To see it: open the page and wait. To see it again: reload, or press Play.
+
+## Second round, step 2: words, not balls
+
+- Close up, the floor you are on no longer shows a row of balls. Each word of the sentence is a small standing tile with the word written on it.
+- Two things about a tile are real data, and both show the same number: how bright the tile is, and how far it is lifted off the floor. The number is "how much did this word change since the floor below".
+- A word that did not change is dark and stands low. A word that changed a lot is bright and stands higher. The writing has the same colour on every tile, so a dark tile is as easy to read as a bright one.
+- Where a tile stands still means only word order. The small lift is the one place where height inside a floor is data. We chose that on purpose, and it is much smaller than a floor.
+- The scale is set by the biggest change on floors 2 to 28. Floor 1 always changes more than that (the code checks this), so on floor 1 every tile is drawn at full. The "?" page says so in one line.
+- You can still click: a click anywhere on a tile selects that word. The selected tile gets a white frame. Its brightness does not change, because brightness is data.
+- How it is drawn: all words are painted once into one picture with the 2D canvas. Every tile is a box that shows its own piece of that picture. All tiles together are one mesh, lit by a small shader we wrote by hand.
+- "Whole tower" still shows the balls and the lines between floors, as before.
+- To see it: open the page and let it play, or go to any floor and look at the row of words.

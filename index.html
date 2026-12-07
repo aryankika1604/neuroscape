@@ -98,8 +98,9 @@
       <h3>LLM Lab: the tower</h3>
       <p>The tower is a small language model (Qwen3-0.6B) reading one sentence. Each <b>floor</b> is one of its 28 layers. Floor 0 is the words as typed; the top floor is its answer.</p>
       <ul>
-        <li><b>Where a ball sits</b> means only three things: left to right is word order, up is the floor, depth is which sentence.</li>
-        <li><b>Glow and line thickness</b>: how much that word changed since the floor below. It is the angle between its two states, from 0° to about 90°.</li>
+        <li><b>Where a word stands</b> means only three things: left to right is word order, up is the floor, depth is which sentence.</li>
+        <li><b>Bright, lifted word tiles</b> (close up) and <b>glow and line thickness</b> (whole tower): how much that word changed since the floor below.</li>
+        <li>That brightness and lift use one scale, set by the biggest change on floors 2 to 28. Floor 1 changes more than that, so it is drawn at full.</li>
         <li><b>Arcs</b>: which earlier words the selected word looks at on this floor. Thicker means a bigger share of its attention. It is the average of 16 attention heads unless you pick one.</li>
         <li><b>Labels</b>: the model’s best guess for the next word on each floor. Faint means unsure. The boxed one at the top is its real answer.</li>
         <li><b>Bridges</b> (Compare): the same word in two sentences. Thick means the model treats them alike on that floor.</li>
@@ -112,7 +113,7 @@
           <h3>Tower controls</h3>
           <ul>
             <li><kbd>scroll</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> one floor, <kbd>←</kbd> <kbd>→</kbd> next word</li>
-            <li><kbd>click</kbd> a ball for details, <kbd>drag</kbd> to turn</li>
+            <li><kbd>click</kbd> a word for details, <kbd>drag</kbd> to turn</li>
             <li><kbd>pinch</kbd> or <kbd>Ctrl</kbd>+<kbd>scroll</kbd> zoom</li>
             <li><kbd>Space</kbd> play the ride with captions, <kbd>O</kbd> whole tower</li>
             <li>any <kbd>click</kbd> or <kbd>key</kbd> stops the ride and gives you control</li>

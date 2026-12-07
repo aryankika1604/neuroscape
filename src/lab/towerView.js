@@ -42,7 +42,6 @@ export class TowerView {
     this.playing = false;
     this.playRate = 1.6;            // floors per second
     this.words = [];                // label entries: the sentence along the bottom
-    this.copies = [];               // label entries: the same words beside the current floor
     this.guesses = [];              // label entries: the next-word guess beside every floor
     this.drawerOpen = false;
     this.compare = false;           // one tower per sentence, side by side
@@ -130,6 +129,7 @@ export class TowerView {
     this.stopStory();
     this.select(trace.lastOf(0));
     this._question();
+    this.app.canvas.setAttribute('aria-label', `The tower of the sentence: ${trace.sentence(0).text}`);
     if (!this.visible) return;
     this.scene.group.visible = true;
     this._labels();
@@ -282,7 +282,7 @@ export class TowerView {
     const token = typeof hit === 'number' ? hit : hit.token;
     if (!this.scene.shown(token)) { this.scene.selected = token; this.setCompare(true); }   // it lives in another sentence
     this.scene.selected = token;
-    for (const w of [...this.words, ...this.copies]) w.cls = w.token === token ? `${w.base} sel` : w.base;
+    for (const w of this.words) w.cls = w.token === token ? `${w.base} sel` : w.base;
     if (typeof hit !== 'number') {
       this.stopStory();
       this.drawerOpen = true;
@@ -403,8 +403,10 @@ export class TowerView {
     this.app.canvas.classList.toggle('pointing', !!hit);
   }
 
-  /** What is under the pointer: a sphere { token, layer }, else an attention arc { arc }, else null. */
+  /** What is under the pointer: a word tile or a sphere { token, layer }, else an attention arc { arc }, else null. */
   pick(x, y) {
+    const tileToken = this.scene.tiles.pick(this.picker.ray(x, y));
+    if (tileToken >= 0) return { token: tileToken, layer: Math.round(this.scene.floor) };
     const sphere = this.scene.hit(this.picker.pick(x, y));
     if (sphere) return sphere;
     const arc = this._pickArc(x, y);
@@ -530,7 +532,6 @@ export class TowerView {
   _labels() {
     const tr = this.trace, sc = this.scene;
     this.words = [];
-    this.copies = [];
     const ghost = sc.ghost?.sentence;                          // the untouched run behind an intervention: no text of its own
     for (const k of sc.towers) {
       if (k === ghost) continue;
@@ -540,8 +541,6 @@ export class TowerView {
         sc.position(i, 0, tmp);
         const entry = { text: plainToken(text), center: true, size: TEXT, minPx: 7, maxPx: 22, color, token: i };
         this.words.push({ ...entry, pos: [tmp.x, -3.4, tmp.z + DEPTH / 2], base: 'twr-word', cls: 'twr-word' });
-        // a second copy travels with the viewer, so the words stay readable high up the tower
-        this.copies.push({ ...entry, pos: [tmp.x, 0, tmp.z + DEPTH / 2 + 0.6], base: 'twr-word here', cls: 'twr-word here', hide: true });
       });
     }
     // Next to the last word of each sentence, on every floor: the model's top guess for the
@@ -573,7 +572,7 @@ export class TowerView {
       }
     }
     this.select(sc.selected);
-    this.app.labels.set('tags', [...this.words, ...this.copies, ...this.guesses, ...this.was]);
+    this.app.labels.set('tags', [...this.words, ...this.guesses, ...this.was]);
   }
 
   // ------------------------------------------------------------------ frame
@@ -600,16 +599,14 @@ export class TowerView {
       this.camFloor = next;
     }
     sc.focus += ((this.pose === 'floor' ? 1 : 0) - sc.focus) * (1 - Math.exp(-dt * 4));
+    sc.tilesOn = this.pose === 'floor';                        // close up: word tiles; whole tower: spheres
     sc.update(dt, time);
-
-    const lifted = this.pose === 'floor' && sc.floor > 1.2;
-    for (const c of this.copies) { c.hide = !lifted; c.pos[1] = sc.floor * DY - 2.6; }
     // Close up, guesses of floors far above or below would only pile up on screen. They are
     // hidden, never faded: for these labels faintness means probability.
     // With several towers close up, only the current floor and its neighbours are drawn at all.
     sc.slab = this.compare && this.pose === 'floor' ? 1 : Infinity;
     const near = this.compare ? 1.5 : 6.5;
-    for (const w of this.words) w.hide = Number.isFinite(sc.slab) && sc.floor > 1.5;      // their floor is not drawn
+    for (const w of this.words) w.hide = sc.tilesOn;           // close up the tiles carry the words
     for (const g of this.guesses) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
     for (const g of this.was) g.hide = this.pose === 'floor' && Math.abs(g.layer - sc.floor) > near;
     // a clicked arc belongs to one floor, one token and one head
@@ -707,13 +704,14 @@ export class TowerView {
     const tr = this.trace, sc = this.scene;
     if (!this.visible || !tr) { this.legend.hidden = true; return; }
     const c = tr.meta.change, whole = Math.round(sc.floor);
+    const scaleTop = Math.round(tr.turnScale);
     const word = sc.selected >= 0 ? plainToken(tr.tokens[sc.selected].text) : '';
     const arcs = whole === 0 ? 'Floor 0 is the input: no attention yet'
       : `Arc = where “${esc(word)}” looks, not why · ${this._headName()}`;
     const first = c.scaleExcludesFirst
       ? `<div class="row dim" title="The first token of a sentence is a known outlier in this model: its length explodes after a few layers and its direction then stops changing. It is drawn with its true values, but it is left out when the scale is chosen.">First word: not used to set the scale${c.firstStill ? ` · still on floors ${c.firstStill[0]}–${c.firstStill[1]}` : ''}</div>` : '';
     this.legend.innerHTML = `
-      <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two, from 0° (unchanged) to ${c.scaleDeg}° (the largest in this example). In this example a typical step is ${c.medianDeg}°; the step from floor 0 to 1 is ${c.floor1Deg[0]}–${c.floor1Deg[1]}°."><span class="sw glow"></span><span>Glow, thick line = word changed · 0°–${c.scaleDeg}°</span></div>
+      <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two. The scale runs from 0° (unchanged) to ${scaleTop}°, the largest turn on floors 2 and up in this example. Floor 1 turns more than that (${c.floor1Deg[0]}–${c.floor1Deg[1]}°) and is drawn at full."><span class="sw glow"></span><span>Bright, lifted, thick = word changed · 0°–${scaleTop}°</span></div>
       <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn, and shares under 6% are drawn at one thin width so that they stay visible. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
       <div class="row" title="The model’s own read-out applied to this floor: its top guess for the next word, and how sure it is. Only the top floor is the model’s real output; the model was never trained to be read lower down, so early floors are rough."><span class="sw guess">Aa</span><span>Label = next-word guess · faint = unsure · rough low down</span></div>
       ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}

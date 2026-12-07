@@ -55,7 +55,7 @@ const data = await ev(() => {
     zero0 += tr.turn(0, t.index);
     if (t.pos === 0) continue;
     floor1Smallest = Math.min(floor1Smallest, tr.turn(1, t.index));
-    for (let l = 1; l <= tr.L; l++) { if (tr.turn(l, t.index) > tr.turnScale) clipped++; if (l > 1) laterLargest = Math.max(laterLargest, tr.turn(l, t.index)); }
+    for (let l = 2; l <= tr.L; l++) { if (tr.turn(l, t.index) > tr.turnScale + 0.05) clipped++; laterLargest = Math.max(laterLargest, tr.turn(l, t.index)); }
   }
   let firstStill = 0;
   if (c.firstStill) for (const t of tr.tokens) if (t.pos === 0) for (let l = c.firstStill[0]; l <= c.firstStill[1]; l++) firstStill = Math.max(firstStill, tr.turn(l, t.index));
@@ -66,7 +66,7 @@ const data = await ev(() => {
     valid: story.every((s) => s.layer >= 0 && s.layer <= tr.L && s.sentence < tr.meta.sentences.length && s.pos < tr.sentence(s.sentence).tokens.length),
     stepToken: story.map((s) => tr.tokens[tr.at(s.sentence, s.pos)].text), rowSum };
 });
-check('trace carries the change between layers on one scale', data.format === 2 && data.n === data.expect && data.clipped === 0 && data.zero0 === 0 && data.scale >= 85 && data.scale <= 95, data);
+check('trace carries the change between layers; one scale from floors 2 up, which floor 1 exceeds for every word', data.format === 2 && data.n === data.expect && data.clipped === 0 && data.zero0 === 0 && Math.abs(data.scale - data.laterLargest) < 0.06 && data.floor1Smallest > data.scale, data);
 check('floor 1 is the largest step; the first token is still where the trace says', data.floor1Smallest > data.laterLargest && data.still && data.firstStill < 1, data);
 check('story: at most 4 steps of at most 12 words, each on a real token', data.steps >= 1 && data.steps <= 4 && data.words <= 12 && data.valid && data.stepToken.every((t) => t === ' bank'), data);
 check('attention averaged over heads is a distribution', Math.abs(data.rowSum - 1) < 0.03, data);

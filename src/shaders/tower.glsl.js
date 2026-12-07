@@ -8,6 +8,8 @@
 //           the only thing that varies is emitted light, driven by one attribute
 //   column  the tube joining a token's spheres on neighbouring floors
 //   ring    a flat ring that marks the selected or hovered sphere
+//   tile    one upright slab per token on the floor in focus, with the token's word on
+//           its front face (the words come from one texture, see lab/tiles.js)
 //
 // uCut = (height, half-range): fragments further than half-range from that height are not
 // drawn at all. When several towers are looked at close up, only the current floor and its
@@ -178,5 +180,95 @@ void main() {
   float a = smoothstep(uInner - w, uInner + w, r) * (1.0 - smoothstep(uOuter - w, uOuter + w, r));
   if (a < 0.01) discard;
   gl_FragColor = vec4(uColor, a * uOpacity);
+}
+`;
+
+// ---------------------------------------------------------------------------- word tiles
+
+export const tileVertex = /* glsl */ `
+attribute vec4 aCell;        // where this tile's word is in the texture: left, bottom, right, top
+attribute vec3 aColor;       // colour of the sentence
+attribute float aShare;      // data: how much the token changed on this floor, 0..1
+attribute float aMark;       // 0 = nothing, 1 = under the pointer, 2 = selected
+
+varying vec2 vUv;
+varying vec2 vWordUv;
+varying vec2 vSize;          // width and height of the tile in world units
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec3 vColor;
+varying float vShare;
+varying float vMark;
+varying float vFront;        // 1 on the face that carries the word, 0 on the other faces
+
+void main() {
+  vUv = uv;
+  vWordUv = mix(aCell.xy, aCell.zw, uv);
+  // The instance matrix only moves and stretches the box, so the length of its first two
+  // columns is the tile's width and height.
+  vSize = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+  vColor = aColor;
+  vShare = aShare;
+  vMark = aMark;
+  vFront = step(0.5, normal.z);
+
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  // A box that is only stretched along its own axes keeps its face directions.
+  vNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}
+`;
+
+export const tileFragment = /* glsl */ `
+uniform sampler2D uWords;    // every word of the sentence, drawn once into one texture
+uniform vec3 uLightDir;      // direction towards the light, world space
+uniform float uAmbient;      // light that reaches every face
+uniform float uDarkest;      // surface brightness of a tile whose token did not change
+uniform float uBrightest;    // surface brightness of a tile whose token changed the most
+uniform float uGlow;         // light a tile gives off itself, per unit of change
+
+varying vec2 vUv;
+varying vec2 vWordUv;
+varying vec2 vSize;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec3 vColor;
+varying float vShare;
+varying float vMark;
+varying float vFront;
+
+void main() {
+  vec3 normal = normalize(vNormal);
+  vec3 toCamera = normalize(cameraPosition - vWorld);
+  vec3 toLight = normalize(uLightDir);
+
+  // Lambert: a face is brighter the more directly it faces the light.
+  float diffuse = max(dot(normal, toLight), 0.0);
+  // Blinn-Phong: a small highlight where the surface mirrors the light towards the camera.
+  vec3 halfway = normalize(toLight + toCamera);
+  float highlight = pow(max(dot(normal, halfway), 0.0), 40.0);
+
+  // The data: the more the token changed, the brighter the tile. This is linear in the value.
+  float brightness = mix(uDarkest, uBrightest, vShare);
+  vec3 surface = vColor * brightness;
+  vec3 color = surface * (uAmbient + (1.0 - uAmbient) * diffuse) + vec3(highlight) * 0.12;
+  color += vColor * vShare * uGlow;
+
+  // The word, on the front face only. Its ink has the same colour on every tile, so a
+  // dark tile is as easy to read as a bright one.
+  vec4 ink = texture2D(uWords, vWordUv);
+  color = mix(color, ink.rgb, ink.a * vFront);
+
+  // A white frame marks the selected tile, a fainter one the tile under the pointer.
+  // The distance to the nearest edge of the face is measured in world units.
+  vec2 fromEdge = min(vUv, 1.0 - vUv) * vSize;
+  float frame = 1.0 - smoothstep(0.10, 0.16, min(fromEdge.x, fromEdge.y));
+  float frameStrength = 0.0;
+  if (vMark > 0.5) frameStrength = 0.5;
+  if (vMark > 1.5) frameStrength = 1.0;
+  color = mix(color, vec3(1.0), frame * frameStrength * vFront);
+
+  gl_FragColor = vec4(color, 1.0);
 }
 `;

@@ -55,8 +55,21 @@ export class Trace {
   /** The same change as an angle in degrees: how far the state's direction turned. */
   turn(layer, i) { return Math.acos(Math.min(1, Math.max(-1, 1 - this.change(layer, i)))) * 180 / Math.PI; }
 
-  /** Top of the one linear scale used to draw `turn` (degrees). First tokens are left out when it is chosen. */
-  get turnScale() { return this.meta.change.scaleDeg; }
+  /**
+   * Top of the one linear scale used to draw `turn` (degrees): the largest turn on floors
+   * 2 and up, first tokens of sentences left out. Floor 1 turns more than that for every
+   * token (checked in pipeline/check_llm.py), so floor 1 is drawn at full.
+   */
+  get turnScale() { return this.meta.change.laterMaxDeg; }
+
+  /**
+   * How much token i changed on its way up to `layer`, as a share of that scale:
+   * 0 = not at all, 1 = the full scale or more. Floor 0 is the input: nothing is below it.
+   */
+  changeShare(layer, i) {
+    if (layer < 1) return 0;
+    return Math.min(1, this.turn(layer, i) / this.turnScale);
+  }
 
   /** Set when sentence 0 is sentence 1 re-run with one attention head switched off: { layer, head, before, after, beforeNow }. */
   get intervention() { return this.meta.intervention ?? null; }
