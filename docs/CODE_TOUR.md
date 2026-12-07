@@ -17,7 +17,7 @@ Two ideas to know first:
 - Holds what more than one script needs: where the folders are, the names of the models, and a few small functions.
 - `load_concepts` reads the word lists in `pipeline/concepts/`, one file per category, and skips repeated words.
 - `load_clip` loads the model. `clip_text` and `clip_images` turn words and pictures into vectors.
-- `clip_text` puts each word into three short sentences ("dog", "a photo of dog", "the concept of dog") and averages the three vectors. The browser does the same, so both get the same numbers.
+- `clip_text` can put each word into several short sentences and average their vectors. `build.py` uses three ("dog", "a photo of dog", "the concept of dog"). The browser does the same, so both get the same numbers.
 - `clip_text_layers` looks inside the model: it returns what the text part of CLIP holds at the start and after each of its 12 layers, not only at the end.
 - `l2` scales vectors to length 1. `knn` finds each item's most similar items. `purity` measures how often those neighbours are in the same category. `centre` subtracts the average vector.
 - Idea to know first: all CLIP vectors share a large common part. Subtracting the average (`centre`) removes it, and what is left shows the differences between concepts much better.
@@ -39,7 +39,7 @@ Two ideas to know first:
 - Step 3: make two 3D layouts. PCA keeps the three directions in which the concepts differ most. UMAP tries to keep similar concepts close together. Both are fitted on the words only; the photos are placed into them afterwards.
 - For each layout a "trust" score is computed per point: how many of its true neighbours are still its neighbours in 3D.
 - Step 4: make one more layout for each layer inside the text model, going from the last layer down to the first. Each layer's layout starts from the one above it, so the points move smoothly when the slider in the app is dragged.
-- Step 5: write everything: the number arrays, one big picture with all photos as small tiles (the atlas), a larger preview of every photo, the credits, and `universe.json` with the labels and settings.
+- Step 5: write everything: the number arrays, one big picture with all photos as small tiles (the atlas), a larger preview of every photo, the credits, and `universe.json` with the labels and settings. It also writes `tools/parity_fixture.json`, a few known vectors used to check that the browser computes the same numbers.
 - Idea to know first: 512 numbers cannot be drawn, so they are squeezed into 3. Something is always lost when doing that, which is why we store the true neighbours and the trust scores next to the layouts.
 - Second idea: every layout is shifted and scaled to the same size (nine in ten points within 100 units of the middle) and turned to face the same way as the others (`rotation_to_match`). This is what makes switching between layouts a small move and not a jump.
 - Running it again on the same computer gives exactly the same files, because every random choice uses a fixed seed.
