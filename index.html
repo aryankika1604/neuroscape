@@ -25,6 +25,7 @@
   <canvas id="scene" tabindex="0" aria-label="3D scene"></canvas>
   <div id="labels" aria-hidden="true"></div>
   <div id="cards" aria-live="polite"></div>
+  <button id="first-note" hidden></button>
   <div id="vignette" aria-hidden="true"></div>
 
   <header id="topbar">
@@ -102,7 +103,9 @@
         <li><b>Where a word stands</b> means only three things: left to right is word order, up is the floor, depth is which sentence.</li>
         <li><b>Bright, lifted word tiles</b> (close up) and <b>glow and line thickness</b> (whole tower): how much that word changed since the floor below.</li>
         <li>That brightness and lift use one scale, set by the biggest change on floors 2 to 28. Floor 1 changes more than that, so it is drawn at full.</li>
-        <li><b>Arcs</b>: which earlier words the selected word looks at on this floor. Thicker means a bigger share of its attention. It is the average of 16 attention heads unless you pick one.</li>
+        <li><b>Amber tiles</b>: which earlier words the selected word looks at on this floor. The number in front of a tile is its exact share of that attention; a thin line joins it to the selected word. It is the average of 16 attention heads unless you pick one. Shares under 2% are not shown.</li>
+        <li>How amber a tile is, is relative to the strongest word other than the first on that floor. The printed percentages are exact.</li>
+        <li>The first word of a sentence takes a large share on most floors, so it gets a note (“62% resting on the first word”) and is not lit. Click the note to light it too.</li>
         <li><b>The card</b> at the end of the sentence: the model’s best guess for the next word if it were read out on this floor, with up to two runner-ups. Only the top floor is its real answer. A small mark on the floor ruler shows where the top guess changes.</li>
         <li><b>Bridges</b> (Compare): the same word in two sentences. Thick means the model treats them alike on that floor.</li>
         <li><b>Remove a head</b>: the model is run again with one attention head switched off. The bright tower is the new run; the faint one behind it is the old run. One line gives the answer before and after.</li>
@@ -119,7 +122,7 @@
             <li><kbd>Space</kbd> play the ride with captions, <kbd>O</kbd> whole tower</li>
             <li>any <kbd>click</kbd> or <kbd>key</kbd> stops the ride and gives you control</li>
             <li><kbd>C</kbd> compare, <kbd>[</kbd> <kbd>]</kbd> attention head</li>
-            <li><kbd>click</kbd> an arc, then <kbd>Delete</kbd>: remove that head</li>
+            <li><kbd>click</kbd> an amber line, then <kbd>Delete</kbd>: remove that head</li>
             <li><kbd>P</kbd> hide controls and go full screen, <kbd>Esc</kbd> back</li>
           </ul>
         </div>

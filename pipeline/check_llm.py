@@ -109,6 +109,18 @@ def main():
     print(f"        share of the last token's averaged attention that goes to the FIRST token, layers 4..{L}: "
           f"{sink.min():.2f} to {sink.max():.2f} (median {np.median(sink):.2f})")
 
+    # The tower lights a tile by its share divided by the strongest share among the words
+    # other than the first. That division needs a strongest share above zero.
+    weakest_scale = 1.0
+    for layer in range(L):
+        for position in range(1, T):
+            strongest = float(mean[layer, position, 1:position + 1].max())
+            weakest_scale = min(weakest_scale, strongest)
+    check(weakest_scale > 0, f"for every word after the first, on every layer, some word other than the first gets attention (smallest such share {weakest_scale:.3f})")
+    first_leads = int((mean[:, -1, 0] > mean[:, -1, 1:].max(-1)).sum())
+    print(f"        the first word gets the largest share of the last word's attention on {first_leads} of {L} layers: "
+          "that is why it gets a note and is not lit")
+
     print("trace file")
     blob = trace(llm, ["The fisherman sat on the river bank", "She deposited the money in the bank"])
     meta, arrays = unpack(blob)

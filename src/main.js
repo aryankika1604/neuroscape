@@ -110,7 +110,7 @@ async function openLab(lab, params) {
     if (params.has('attn')) lab.setAttention(true);
     if (params.get('head')) lab.setHead(Number(params.get('head')) - 1);
     if (params.has('table')) { lab.lensOpen = true; lab.renderLens(); lab.renderContext(); }
-  } else if (params.get('head')) lab.tower.setHead(Number(params.get('head')) - 1);     // attn= needs nothing: the tower always draws its arcs
+  } else if (params.get('head')) lab.tower.setHead(Number(params.get('head')) - 1);     // attn= needs nothing: the tower always shows attention
   if (params.get('token')) lab.select(Number(params.get('token')));
   if (floor !== null) lab.setLayer(Number(floor));
   if (params.get('cut')) { const [layer, head] = params.get('cut').split('-').map(Number); await lab.removeHead(layer, head - 1); }

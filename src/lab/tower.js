@@ -11,9 +11,10 @@
 //   close up, the floor in focus shows word tiles instead (tiles.js): the same value is
 //        the brightness of a tile and how far it is lifted off the floor. This lift is the
 //        one place where height inside a floor is data; it is much smaller than a floor.
-//   arcs on the current floor, into the selected token
-//        thickness = share of that token's attention (one head, or the mean of all heads);
-//        the pulse travels from the token looked at to the token looking
+//   attention on the current floor (close up): the word tiles the selected token looks at
+//        turn amber, and a thin line joins each of them to the selected token. How amber =
+//        its share of that token's attention (one head, or the mean of all heads), relative
+//        to the strongest word other than the first. The exact shares are printed by the view.
 //   bridges between towers, joining the same token in two sentences on every floor
 //        thickness and brightness = cosine similarity of the two states in the full
 //        hidden dimension (0 = unrelated, 1 = identical)
@@ -45,16 +46,21 @@ const WORD_GAP = 2.4;                 // space between two words; pieces of one 
 const MARGIN = 4;                     // floor overhang beyond the first and last token
 const COLUMN = 0.06;                  // radius of a column whose token did not change at all
 const COLUMN_GAIN = 0.3;              // extra radius of a column whose token turned by the full scale
-const ARC_SEG = 24;
-const ARC_GAIN = 0.5;                 // arc radius per unit of attention weight (1 = all of it)
-export const ARC_MIN = 0.02;          // attention shares below this are not drawn
+const LINE_SEGMENTS = 24;
+const LINE_RADIUS = 0.001;            // radius of an attention line, as a share of the floor's width: every
+                                      // line is equally thin, and a long sentence (seen from further away) gets
+                                      // lines that are still wide enough to draw
+const LINE_BOW = 1.2;                 // how far a line rises above the two tiles it joins ...
+const LINE_BOW_PER_UNIT = 0.12;       // ... plus this much per world unit between them
+export const ATTENTION_MIN = 0.02;    // attention shares below this are not shown
 
 const BRIDGE_SEG = 8;
 const GHOST_GAP = 13;                 // how far behind the tower its ghost stands
 const GHOST_DIM = 0.3;                // the ghost is the same colour, this much darker
 const BRIDGE_GAIN = 0.5;       // bridge radius when the two states are identical (cosine 1)
 
-const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1.0, 0.72, 0.25), PALE = new THREE.Color(0.86, 0.92, 1.0);
+const AMBER = new THREE.Color(1.0, 0.7, 0.24);          // attention lines (the tiles have the same colour)
+const PALE = new THREE.Color(0.86, 0.92, 1.0);
 
 const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), s3 = new THREE.Vector3();
 const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
@@ -73,10 +79,12 @@ export class TowerScene {
     this.selected = -1;             // token index
     this.hovered = null;            // { token, layer } under the pointer
     this.ghost = null;              // { sentence, from } when the trace is an intervention
-    this.arcFrom = -1;              // source token of the arc the viewer has clicked
-    this.head = -1;                 // attention head drawn as arcs; -1 = mean of all heads
-    this.arcList = [];              // what the arcs currently show: [{ from, to, w, self }]
-    this._arcKey = '';
+    this.head = -1;                 // attention head that is shown; -1 = mean of all heads
+    this.showFirst = false;         // the viewer has asked to light the first word too
+    this.attention = { list: [], first: null, strongest: 0 };     // see attentionOn()
+    this.attentionVersion = 0;      // goes up every time `attention` is worked out again
+    this.lineList = [];             // the thin lines that are drawn: [{ from, to, share, points }]
+    this._attentionKey = '';
     this.bridges = null;            // TubeBatch, sized for the pairs that are shown
     this.bridgeList = [];           // [{ a, b, layer, cos }]
     this._bridgeKey = '';
@@ -125,17 +133,15 @@ export class TowerScene {
     };
     this.selRing = ring(0.72, 0.86, 0.95);       // selection is a ring, never extra brightness:
     this.hoverRing = ring(0.74, 0.8, 0.6);       // brightness is reserved for data
-    this.arcRing = ring(0.6, 0.7, 0.95);         // marks the source of the arc that was clicked
-    this.arcRing.material.uniforms.uColor.value.copy(GOLD);
-    this.group.add(this.selRing, this.hoverRing, this.arcRing);
+    this.group.add(this.selRing, this.hoverRing);
 
-    // attention arcs: generated tubes with the flow shader; the pulse runs from source to target
-    this.arcs = new TubeBatch(32, ARC_SEG, 6);
-    this.arcs.material.uniforms.uPulses.value = 1.5;
-    this.arcs.material.uniforms.uSpeed.value = 0.5;
-    this.arcs.material.uniforms.uOpacity.value = 0.5;
-    this.arcs.mesh.renderOrder = 4;
-    this.group.add(this.arcs.mesh);
+    // attention lines: thin generated tubes with the flow shader, drawn steady (no pulse)
+    this.lines = new TubeBatch(32, LINE_SEGMENTS, 6);
+    this.lines.material.uniforms.uPulses.value = 0;
+    this.lines.material.uniforms.uSpeed.value = 0;
+    this.lines.material.uniforms.uOpacity.value = 1.6;
+    this.lines.mesh.renderOrder = 4;
+    this.group.add(this.lines.mesh);
 
     // close up, the floor in focus shows word tiles and the spheres are not drawn
     this.tiles = new WordTiles(this.lightDir);
@@ -204,7 +210,7 @@ export class TowerScene {
     this.selected = -1;
     this.hovered = null;
     this.head = -1;
-    this.arcFrom = -1;
+    this.showFirst = false;
     const iv = trace.meta.intervention;
     this.ghost = iv ? { sentence: 1, from: iv.layer } : null;
     this.setTowers(iv ? [0, 1] : [0]);
@@ -305,7 +311,7 @@ export class TowerScene {
     this.columns.commit(nc);
     this.space.count = np;
     this.tiles.setWords(this._tileWords());
-    this._arcKey = '';
+    this._attentionKey = '';
     this._bridgeKey = '';
     this._pickKey = '';
     this._tileKey = '';
@@ -422,37 +428,80 @@ export class TowerScene {
   // -------------------------------------------------------------- attention
 
   /**
-   * Arcs on a floor: one from every token the selected token attends to (weight at least
-   * ARC_MIN), including a small loop for the share it keeps on itself.
+   * What the selected token looks at on a floor. Returns { list, first, strongest }:
+   *   list       [{ token, share, strength }]: every word of its sentence, itself included,
+   *              that gets at least ATTENTION_MIN of its attention. The first word of the
+   *              sentence is never in this list.
+   *   first      { token, share, strength } for the first word of the sentence
+   *   strongest  the largest share in `list`
+   * `share` is the attention weight exactly as the model computed it. `strength` is
+   * share / strongest (at most 1) and is only used for how amber a tile is drawn.
+   * On floor 0 there is no attention: the list is empty and `first` is null.
    */
-  _rebuildArcs(layer) {
-    const tr = this.trace, sel = this.selected;
-    this.arcList = [];
-    const row = sel >= 0 && this.shown(sel) ? tr.attentionRow(sel, layer, this.head) : null;
-    if (!row) { this.arcs.commit(0); return; }
-    const pts = new Float32Array((ARC_SEG + 1) * 3);
-    this.anchor(sel, layer, b);
-    let n = 0;
-    for (const { i, w } of row.filter((r) => r.w >= ARC_MIN).sort((x, y) => y.w - x.w).slice(0, this.arcs.maxTubes)) {
-      const self = i === sel;
-      if (self) {
-        // the share a token keeps on itself: a short loop over its own sphere
-        a.copy(b).x -= 0.9;
-        c.copy(b).x += 0.9;
-        sampleBezier(a, s3.copy(b).setY(b.y + 4.4), c, ARC_SEG, pts);
-      } else {
-        this.anchor(i, layer, a);
-        const len = a.distanceTo(b);
-        c.addVectors(a, b).multiplyScalar(0.5);
-        c.y += Math.min(4.6, 1.5 + 0.2 * len);                 // stays below the floor above
-        sampleBezier(a, c, b, ARC_SEG, pts);
-      }
-      // thickness is linear in the weight; brightness is the same for every arc
-      this.arcs.write(n, pts, Math.max(0.03, ARC_GAIN * w), WHITE, GOLD, 1, n * 0.17);
-      this.arcList.push({ from: i, to: sel, w, self, points: pts.slice() });
-      n++;
+  attentionOn(layer) {
+    const result = { list: [], first: null, strongest: 0 };
+    const selected = this.selected;
+    if (selected < 0 || !this.shown(selected)) return result;
+    const row = this.trace.attentionRow(selected, layer, this.head);
+    if (!row) return result;
+
+    const firstToken = row[0].i;
+    for (const entry of row) {
+      if (entry.i === firstToken) continue;
+      if (entry.w > result.strongest) result.strongest = entry.w;
     }
-    this.arcs.commit(n);
+    for (const entry of row) {
+      let strength = 1;
+      if (result.strongest > 0) strength = Math.min(1, entry.w / result.strongest);
+      const item = { token: entry.i, share: entry.w, strength };
+      if (entry.i === firstToken) result.first = item;
+      else if (entry.w >= ATTENTION_MIN) result.list.push(item);
+    }
+    return result;
+  }
+
+  /** The entries of `attention` whose tiles are lit: the list, and the first word if the viewer asked for it. */
+  litWords() {
+    const lit = this.attention.list.slice();
+    if (this.showFirst && this.attention.first) lit.push(this.attention.first);
+    return lit;
+  }
+
+  /** Work out the attention on a floor again, colour the tiles and draw the thin lines. */
+  _rebuildAttention(layer) {
+    this.attention = this.attentionOn(layer);
+    this.attentionVersion++;
+    this._linesBuiltAt = this.floor;
+    const lit = this.litWords();
+
+    const amber = new Array(this.tiles.words.length).fill(0);
+    for (const item of lit) {
+      const n = this.tiles.indexOf(item.token);
+      if (n >= 0) amber[n] = item.strength;
+    }
+    this.tiles.setAmber(amber);
+
+    // One thin line from every lit tile to the selected tile. Lines join tiles, so there
+    // are none on the whole tower, where the words are spheres.
+    let count = 0;
+    this.lineList = [];
+    if (this.tilesOn) {
+      const points = new Float32Array((LINE_SEGMENTS + 1) * 3);
+      const radius = LINE_RADIUS * (this.span + 2 * MARGIN);
+      this.anchor(this.selected, layer, b);
+      for (const item of lit) {
+        if (item.token === this.selected) continue;            // a word needs no line to itself
+        if (count >= this.lines.maxTubes) break;
+        this.anchor(item.token, layer, a);
+        c.addVectors(a, b).multiplyScalar(0.5);
+        c.y += LINE_BOW + LINE_BOW_PER_UNIT * a.distanceTo(b);
+        sampleBezier(a, c, b, LINE_SEGMENTS, points);
+        this.lines.write(count, points, radius, AMBER, AMBER, 1, 0);
+        this.lineList.push({ from: item.token, to: this.selected, share: item.share, points: points.slice() });
+        count++;
+      }
+    }
+    this.lines.commit(count);
   }
 
   // ------------------------------------------------------------------- frame
@@ -494,9 +543,12 @@ export class TowerScene {
         this.space.kind[n] = this.tilesOn || outsideSlab ? 1 : 0;
       }
     }
-    const arcKey = `${whole}|${this.selected}|${this.head}|${this.tilesOn}`;
-    if (arcKey !== this._arcKey) { this._arcKey = arcKey; this._rebuildArcs(whole); }
-    this.arcs.material.uniforms.uTime.value = time;
+    const attentionKey = `${whole}|${this.selected}|${this.head}|${this.tilesOn}|${this.showFirst}|${this.towers.join()}`;
+    if (attentionKey !== this._attentionKey) {
+      this._attentionKey = attentionKey;
+      this._rebuildAttention(whole);
+    }
+    this.lines.mesh.position.y = (this.floor - this._linesBuiltAt) * DY;      // the lines travel with the tiles
     const bridgeKey = `${this.towers.join()}|${this.selected >= 0 ? tr.tokens[this.selected].id : -1}`;
     if (bridgeKey !== this._bridgeKey) { this._bridgeKey = bridgeKey; this._rebuildBridges(); }
     // On spheres, selection and hover are rings. On tiles they are frames (see setMarks above).
@@ -504,7 +556,6 @@ export class TowerScene {
     this._ring(this.selRing, rings && this.selected >= 0 && this.shown(this.selected) ? { token: this.selected, layer: whole } : null);
     const h = this.hovered;
     this._ring(this.hoverRing, rings && h && !(h.token === this.selected && h.layer === whole) ? h : null);
-    this._ring(this.arcRing, rings && this.arcFrom >= 0 && this.shown(this.arcFrom) ? { token: this.arcFrom, layer: whole } : null);
   }
 
   _ring(mesh, at) {

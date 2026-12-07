@@ -157,3 +157,17 @@ Every number below comes from running the real model; none is made up.
 - The floor ruler on the left has a small dot beside each floor where the top guess changes. For the capital sentence the last dot is floor 24, where "Tokyo" arrives and stays.
 - After a head is removed, the card adds one line with what the model guessed before, when that differs.
 - The check script now also confirms the card's numbers: the three probabilities fall in order, the top floor matches the model's own output, and the dots match a fresh run of the model.
+
+## Second round, step 5: attention as highlighting
+
+- The thick glowing arc is gone. It was the loudest thing on screen and nobody could say what its thickness meant.
+- Now one word is selected (the last word, unless you click another). The words it "looks at" on this floor turn amber, and a thin line joins each of them to the selected word.
+- In front of every amber tile is the exact share of attention, for example "7%". These numbers are never rescaled.
+- How amber a tile is, is relative: the strongest word other than the first is fully amber, the others in proportion. Without this, every tile would look almost the same, because the shares are small.
+- The first word of a sentence is a special case. In this model it soaks up most of the attention on most floors (the check script counts 25 of 28 floors for our test sentence). If we lit it, it would drown everything else.
+- So the first word is not lit. A small note in front of it says, for example, "78% resting on the first word". Click the note and the first word is lit too, with its own line.
+- The shares are the average of the model's 16 attention heads, unless you pick one head under "More". The note says which.
+- Shares under 2% are not shown. Floor 0 has no attention at all, so nothing is lit there.
+- Tile brightness still means "how much this word changed". Only the colour and the edge of a tile show attention, so the two do not mix.
+- You can still click a line and press Delete to remove the head behind it (this needs the local server for heads that were not recorded).
+- Attention shows where a word looks. It does not show why the model answers as it does.

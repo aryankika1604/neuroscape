@@ -64,15 +64,14 @@ export class AnswerCards {
   place(index, worldPoint, area) {
     const element = this.elements[index];
     if (!element) return;
-    projected.copy(worldPoint).project(this.camera);           // to -1..1 across the screen
-    const behindCamera = projected.z > 1;
-    if (behindCamera) {
+    const point = screenPoint(worldPoint, this.camera, this.canvas);
+    if (!point) {
       element.style.display = 'none';
       return;
     }
     const rect = this.canvas.getBoundingClientRect();
-    let x = rect.left + (projected.x * 0.5 + 0.5) * rect.width;
-    let y = rect.top + (-projected.y * 0.5 + 0.5) * rect.height;
+    let x = point.x;
+    let y = point.y;
     element.style.display = '';
     const halfHeight = element.offsetHeight / 2;
     const lowestY = area.bottom - SCREEN_MARGIN - halfHeight;
@@ -83,6 +82,22 @@ export class AnswerCards {
     if (x > furthestRight) x = furthestRight;
     element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(0, -50%)`;
   }
+}
+
+/**
+ * Where a 3D point is on the screen, in CSS pixels: { x, y }. Returns null when the point
+ * is behind the camera. The camera's projection gives -1..1 across the picture; that is
+ * turned into pixels of the canvas.
+ */
+export function screenPoint(worldPoint, camera, canvas) {
+  projected.copy(worldPoint).project(camera);
+  const behindCamera = projected.z > 1;
+  if (behindCamera) return null;
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: rect.left + (projected.x * 0.5 + 0.5) * rect.width,
+    y: rect.top + (-projected.y * 0.5 + 0.5) * rect.height,
+  };
 }
 
 /** A probability as a whole percentage, for example 0.47 -> "47%". */

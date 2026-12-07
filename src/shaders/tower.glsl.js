@@ -195,6 +195,7 @@ attribute vec4 aCell;        // where this tile's word is in the texture: left, 
 attribute vec3 aColor;       // colour of the sentence
 attribute float aShare;      // data: how much the token changed on this floor, 0..1
 attribute float aMark;       // 0 = nothing, 1 = under the pointer, 2 = selected
+attribute float aAmber;      // data: how strongly the selected word looks at this word, 0..1
 
 varying vec2 vUv;
 varying vec2 vWordUv;
@@ -204,6 +205,7 @@ varying vec3 vNormal;
 varying vec3 vColor;
 varying float vShare;
 varying float vMark;
+varying float vAmber;
 varying float vFront;        // 1 on the face that carries the word, 0 on the other faces
 
 void main() {
@@ -215,6 +217,7 @@ void main() {
   vColor = aColor;
   vShare = aShare;
   vMark = aMark;
+  vAmber = aAmber;
   vFront = step(0.5, normal.z);
 
   vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
@@ -232,6 +235,7 @@ uniform float uAmbient;      // light that reaches every face
 uniform float uDarkest;      // surface brightness of a tile whose token did not change
 uniform float uBrightest;    // surface brightness of a tile whose token changed the most
 uniform float uGlow;         // light a tile gives off itself, per unit of change
+uniform vec3 uAmber;         // colour of a tile the selected word looks at
 
 varying vec2 vUv;
 varying vec2 vWordUv;
@@ -241,6 +245,7 @@ varying vec3 vNormal;
 varying vec3 vColor;
 varying float vShare;
 varying float vMark;
+varying float vAmber;
 varying float vFront;
 
 void main() {
@@ -256,19 +261,25 @@ void main() {
 
   // The data: the more the token changed, the brighter the tile. This is linear in the value.
   float brightness = mix(uDarkest, uBrightest, vShare);
-  vec3 surface = vColor * brightness;
+  // Attention: the tile's own colour turns amber, linearly in the value. Only the colour
+  // changes here; how bright the face is still says how much the token changed.
+  vec3 tileColor = mix(vColor, uAmber, vAmber);
+  vec3 surface = tileColor * brightness;
   vec3 color = surface * (uAmbient + (1.0 - uAmbient) * diffuse) + vec3(highlight) * 0.12;
-  color += vColor * vShare * uGlow;
+  color += tileColor * vShare * uGlow;
 
   // The word, on the front face only. Its ink has the same colour on every tile, so a
   // dark tile is as easy to read as a bright one.
   vec4 ink = texture2D(uWords, vWordUv);
   color = mix(color, ink.rgb, ink.a * vFront);
 
-  // A white frame marks the selected tile, a fainter one the tile under the pointer.
-  // The distance to the nearest edge of the face is measured in world units.
+  // The distance to the nearest edge of the face, in world units.
   vec2 fromEdge = min(vUv, 1.0 - vUv) * vSize;
   float frame = 1.0 - smoothstep(0.10, 0.16, min(fromEdge.x, fromEdge.y));
+  // An amber edge whose strength is the same attention value, so that a dark tile
+  // that is looked at can still be seen to be lit.
+  color = mix(color, uAmber, frame * vAmber * vFront);
+  // A white frame marks the selected tile, a fainter one the tile under the pointer.
   float frameStrength = 0.0;
   if (vMark > 0.5) frameStrength = 0.5;
   if (vMark > 1.5) frameStrength = 1.0;

@@ -5,7 +5,9 @@
 // "how much this token changed on its way up to this floor" (0 = not at all, 1 = the most):
 //   - how bright the tile is
 //   - how far it is lifted off the floor
-// Everything else (where a tile stands, how wide it is, its colour) only says which
+// A third value can be shown as well: how strongly the selected word looks at this word
+// (its attention). That turns the tile amber and gives it an amber edge.
+// Everything else (where a tile stands, how wide it is, its own colour) only says which
 // word of which sentence it is.
 //
 // The words are drawn once with the 2D canvas into one picture (an "atlas"). That
@@ -27,6 +29,7 @@ const FONT_SIZE = 72;                  // pixels
 const FONT = `600 ${FONT_SIZE}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
 const INK_COLOR = '#f2fbff';
 const INK_OUTLINE = 'rgba(3, 9, 20, 0.9)';
+const AMBER = '#ffb23e';               // colour of a tile the selected word looks at
 
 const MARK_NONE = 0;
 const MARK_HOVER = 1;
@@ -56,6 +59,7 @@ export class WordTiles {
         uDarkest: { value: 0.14 },
         uBrightest: { value: 0.5 },
         uGlow: { value: 0.06 },
+        uAmber: { value: new THREE.Color(AMBER) },
       },
     });
   }
@@ -81,6 +85,8 @@ export class WordTiles {
     this.colorAttribute = new THREE.InstancedBufferAttribute(new Float32Array(words.length * 3), 3);
     this.shareAttribute = new THREE.InstancedBufferAttribute(new Float32Array(words.length), 1);
     this.markAttribute = new THREE.InstancedBufferAttribute(new Float32Array(words.length), 1);
+    this.amberAttribute = new THREE.InstancedBufferAttribute(new Float32Array(words.length), 1);
+    box.setAttribute('aAmber', this.amberAttribute);
     box.setAttribute('aCell', this.cellAttribute);
     box.setAttribute('aColor', this.colorAttribute);
     box.setAttribute('aShare', this.shareAttribute);
@@ -135,6 +141,18 @@ export class WordTiles {
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
+  /**
+   * Say how amber every tile is: one number from 0 (not at all) to 1 (fully) per word,
+   * in the order of setWords.
+   */
+  setAmber(strengths) {
+    if (!this.mesh) return;
+    for (let n = 0; n < this.words.length; n++) {
+      this.amberAttribute.setX(n, strengths[n]);
+    }
+    this.amberAttribute.needsUpdate = true;
+  }
+
   /** Height of a tile's centre above the floor, for a value from 0 to 1. */
   centreHeight(share) {
     return TILE_REST + share * TILE_LIFT + TILE_HEIGHT / 2;
@@ -167,6 +185,14 @@ export class WordTiles {
     const word = this.words[n];
     const top = this.centreHeight(this.shares[n]) + TILE_HEIGHT / 2;
     return out.set(word.x, this.group.position.y + top, word.z);
+  }
+
+  /** World position of a point on the floor just in front of a tile: a note about the tile goes here. */
+  footOf(token, out) {
+    const n = this.indexOf(token);
+    if (n < 0) return null;
+    const word = this.words[n];
+    return out.set(word.x, this.group.position.y, word.z + TILE_DEPTH / 2);
   }
 
   /** World position of the centre of a tile's front face. */

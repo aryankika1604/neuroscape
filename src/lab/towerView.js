@@ -9,9 +9,9 @@ import { bus, escapeHtml as esc } from '../core/state.js';
 import { Picker } from '../interact/picker.js';
 import { toast } from '../ui/chrome.js';
 import { plainToken, showToken } from './trace.js';
-import { TowerScene, DY, DEPTH, TEXT, ARC_MIN } from './tower.js';
+import { TowerScene, DY, DEPTH, TEXT, ATTENTION_MIN } from './tower.js';
 import { TILE_HEIGHT } from './tiles.js';
-import { AnswerCards, guessWord, percent } from './card.js';
+import { AnswerCards, guessWord, percent, screenPoint } from './card.js';
 import { SENTENCE_COLORS } from './tokenScene.js';
 
 const DEG = Math.PI / 180;
@@ -22,6 +22,12 @@ const FLOOR_VIEW_ABOVE = 9;
 const FLOOR_VIEW_RIGHT = 14;      // room beside the last word, for the answer card
 const CARD_GAP = 1.6;             // world units between the last word and the answer card
 const CARD_GUESSES = 3;           // the top guess and up to two runner-ups
+// Attention: the exact percentage is written on the floor in front of each lit tile, and
+// the note about the first word one row further forward.
+const SHARE_TEXT = 1.25;          // height of that text, world units
+const SHARE_FRONT = 1.5;          // how far in front of the tile it is written
+const NOTE_FRONT = DEPTH / 2 + 0.6;       // the note about the first word sits just in front of the floor's edge
+const LINE_PICK_PIXELS = 9;       // a click this close to an attention line counts as a click on it
 // The story ride. A caption appears when its floor is reached and is held for a moment;
 // then the floor glides to the next step's floor. This is animation only: no value is
 // interpolated, and every caption is checked against the model in pipeline/build_llm.py.
@@ -54,7 +60,9 @@ export class TowerView {
     this.compare = false;           // one tower per sentence, side by side
     this.story = null;              // { i, t, last, hold, done } while the example's story is playing or its last caption is up
     this.textOpen = false;          // the "your text" row of the strip
-    this.arcSel = null;             // { from, layer, head, w } the attention arc that was clicked
+    this.lineChoice = null;         // { from, layer, head, share, sentence }: the attention line that was clicked
+    this.shares = [];               // label entries: the exact attention percentage in front of each lit tile
+    this._attentionSeen = -1;       // the scene's attentionVersion these labels were made for
     this.cards = new AnswerCards(document.getElementById('cards'), this.app.camera, this.app.canvas);
     this._cardKey = '';
     this._whole = -1;
@@ -65,6 +73,10 @@ export class TowerView {
     this.legend = document.getElementById('twlegend');
     this.caption = document.getElementById('caption');
     this.question = document.getElementById('question');
+    this.firstNote = document.getElementById('first-note');
+    this.firstNote.addEventListener('click', () => {
+      this.scene.showFirst = !this.scene.showFirst;
+    });
     this.ruler = document.getElementById('ruler');
     this.ruler.addEventListener('click', (e) => {
       const f = e.target.closest('[data-f]');
@@ -101,7 +113,7 @@ export class TowerView {
     this.legend.hidden = true;
     this.app.rig.baseFov = on ? LENS : 55;                     // reached smoothly during the next camera travel
     this._question();
-    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); return; }
+    if (!on) { this.playing = false; this.stopStory(); this.cards.clear(); this.firstNote.hidden = true; return; }
     if (this.trace) { this._labels(); this.overview(1.6); }
     this.render();
   }
@@ -133,7 +145,7 @@ export class TowerView {
     this.floorTarget = this.camFloor = this.scene.floor = 0;
     this.playing = false;
     this.drawerOpen = false;
-    this.arcSel = null;
+    this.lineChoice = null;
     this.stopStory();
     this.select(trace.lastOf(0));
     this._question();
@@ -285,14 +297,14 @@ export class TowerView {
   // -------------------------------------------------------------- selection
 
   /**
-   * hit: { token, layer } from a click on a sphere (also opens the drawer), a plain token
+   * hit: { token, layer } from a click on a word (also opens the drawer), a plain token
    * index, or -1 / null for "nothing" (closes the drawer; the selection itself stays, because
-   * the arcs on every floor belong to it).
+   * the attention shown on every floor belongs to it).
    */
   select(hit) {
     this._drawerKey = '';
     if (hit === null || hit === undefined || hit === -1) { this.drawerOpen = false; return; }
-    if (hit.arc !== undefined) { this._selectArc(hit.arc); return; }
+    if (hit.line !== undefined) { this._chooseLine(hit.line); return; }
     const token = typeof hit === 'number' ? hit : hit.token;
     if (!this.scene.shown(token)) { this.scene.selected = token; this.setCompare(true); }   // it lives in another sentence
     this.scene.selected = token;
@@ -380,7 +392,7 @@ export class TowerView {
   /** Esc: stop the story, else close the drawer or the text row. False if there was nothing to do. */
   escape() {
     if (this.story) { this.stopStory(); return true; }
-    if (this.arcSel) { this._clearArc(); return true; }
+    if (this.lineChoice) { this._clearLine(); return true; }
     if (this.textOpen) { this.textOpen = false; this.render(); return true; }
     if (this.drawerOpen) { this.select(-1); return true; }
     return false;
@@ -394,7 +406,7 @@ export class TowerView {
     this.el.querySelector('#tw-text')?.focus();
   }
 
-  /** Which attention head the arcs show: 0-based, or -1 for the mean of all heads. */
+  /** Which attention head is shown: 0-based, or -1 for the mean of all heads. */
   setHead(h) {
     if (!this.trace) return;
     this.scene.head = Math.min(this.trace.H - 1, Math.max(-1, h));
@@ -413,75 +425,101 @@ export class TowerView {
   }
 
   hover(hit) {
-    this.scene.hovered = hit && hit.arc === undefined ? hit : null;
+    this.scene.hovered = hit && hit.line === undefined ? hit : null;
     this.app.canvas.classList.toggle('pointing', !!hit);
   }
 
-  /** What is under the pointer: a word tile or a sphere { token, layer }, else an attention arc { arc }, else null. */
+  /** What is under the pointer: a word tile or a sphere { token, layer }, else an attention line { line }, else null. */
   pick(x, y) {
     const tileToken = this.scene.tiles.pick(this.picker.ray(x, y));
     if (tileToken >= 0) return { token: tileToken, layer: Math.round(this.scene.floor) };
     const sphere = this.scene.hit(this.picker.pick(x, y));
     if (sphere) return sphere;
-    const arc = this._pickArc(x, y);
-    return arc < 0 ? null : { arc };
+    const line = this._pickLine(x, y);
+    if (line >= 0) return { line };
+    return null;
   }
 
   /**
-   * Arcs are thin tubes, so they are picked on screen: every arc's sample points are
-   * projected with the camera and the click must fall within a few pixels of the polyline.
+   * Which attention line is under a point of the screen? Returns its number in
+   * scene.lineList, or -1. The lines are thin, so they are picked on screen: the sample
+   * points of every line are projected with the camera, and the pointer has to be within
+   * a few pixels of one of the straight pieces between them.
    */
-  _pickArc(x, y) {
-    const cam = this.app.camera, rect = this.app.canvas.getBoundingClientRect();
-    let best = -1, bestD = 9;                                  // CSS pixels
-    this.scene.arcList.forEach((arc, k) => {
-      let px = 0, py = 0;
-      for (let s = 0; s < arc.points.length; s += 3) {
-        tmp.fromArray(arc.points, s).project(cam);
-        const qx = (tmp.x * 0.5 + 0.5) * rect.width + rect.left, qy = (-tmp.y * 0.5 + 0.5) * rect.height + rect.top;
-        if (s > 0) {
-          // distance from the click to the segment p..q
-          const dx = qx - px, dy = qy - py, len2 = dx * dx + dy * dy || 1;
-          const t = Math.min(1, Math.max(0, ((x - px) * dx + (y - py) * dy) / len2));
-          const d = Math.hypot(x - (px + t * dx), y - (py + t * dy));
-          if (d < bestD) { bestD = d; best = k; }
+  _pickLine(x, y) {
+    const lines = this.scene.lineList;
+    const liftY = this.scene.lines.mesh.position.y;
+    let best = -1;
+    let bestDistance = LINE_PICK_PIXELS;
+    for (let k = 0; k < lines.length; k++) {
+      const points = lines[k].points;
+      let previous = null;
+      for (let s = 0; s < points.length; s += 3) {
+        tmp.fromArray(points, s);
+        tmp.y += liftY;
+        const here = screenPoint(tmp, this.app.camera, this.app.canvas);
+        if (here && previous) {
+          const distance = distanceToSegment(x, y, previous, here);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            best = k;
+          }
         }
-        px = qx; py = qy;
+        previous = here;
       }
-    });
+    }
     return best;
   }
 
   // ----------------------------------------------------- removing a head
 
   /**
-   * Clicking an arc picks the head behind it. An averaged arc is 16 heads at once, so the
-   * head that carries most of it is chosen and the arcs switch to that head.
+   * Clicking an attention line picks the head behind it. An averaged line is 16 heads at
+   * once, so the head that carries most of it is chosen and the view switches to that head.
    */
-  _selectArc(k) {
-    const tr = this.trace, sc = this.scene, arc = sc.arcList[k];
-    if (!arc) return;
+  _chooseLine(k) {
+    const trace = this.trace;
+    const scene = this.scene;
+    const line = scene.lineList[k];
+    if (!line) return;
     this.stopStory();
     const layer = this.floor;
-    const head = sc.head >= 0 ? sc.head : tr.strongestHead(sc.selected, arc.from, layer);
-    if (head !== sc.head) this.setHead(head);
-    const w = tr.attentionRow(sc.selected, layer, head).find((r) => r.i === arc.from)?.w ?? 0;
-    // which sentence of the untouched trace this arc belongs to (a shown intervention is already one sentence of it)
-    const sentence = this.lab.base ? this.lab.baseSentence : tr.tokens[sc.selected].sentence;
-    this.arcSel = { from: arc.from, layer, head, w, sentence };
-    sc.arcFrom = arc.from;
+    let head = scene.head;
+    if (head < 0) head = trace.strongestHead(scene.selected, line.from, layer);
+    if (head !== scene.head) this.setHead(head);
+    let share = 0;
+    for (const entry of trace.attentionRow(scene.selected, layer, head)) {
+      if (entry.i === line.from) share = entry.w;
+    }
+    // which sentence of the untouched trace this line belongs to (a shown removal is already one sentence of it)
+    let sentence = trace.tokens[scene.selected].sentence;
+    if (this.lab.base) sentence = this.lab.baseSentence;
+    this.lineChoice = { from: line.from, layer, head, share, sentence };
     this.render();
   }
 
-  _clearArc() {
-    if (!this.arcSel) return;
-    this.arcSel = null;
-    this.scene.arcFrom = -1;
+  _clearLine() {
+    if (!this.lineChoice) return;
+    this.lineChoice = null;
     this.render();
   }
 
-  /** Switch the selected arc's head off (Delete), or any head of any sentence by number. */
-  async removeHead(layer = this.arcSel?.layer, head = this.arcSel?.head, sentence = this.arcSel?.sentence ?? 0) {
+  /** True while the line that was clicked is still what the view shows. */
+  _lineChoiceStillShown() {
+    const choice = this.lineChoice;
+    if (choice.layer !== Math.round(this.scene.floor)) return false;
+    if (choice.head !== this.scene.head) return false;
+    for (const line of this.scene.lineList) {
+      if (line.from === choice.from) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Run the model again with one attention head of one sentence switched off: the head of
+   * the line that was clicked (Delete), or any head by number.
+   */
+  async removeHead(layer = this.lineChoice?.layer, head = this.lineChoice?.head, sentence = this.lineChoice?.sentence ?? 0) {
     if (layer === undefined || head === undefined) return;
     this.stopStory();
     await this.lab.removeHead(layer, head, sentence);
@@ -534,7 +572,7 @@ export class TowerView {
       case ']': this.setHead(this.scene.head + 1); break;
       case '[': this.setHead(this.scene.head - 1); break;
       case 'c': case 'C': this.stopStory(); this.setCompare(!this.compare); break;
-      case 'Delete': case 'Backspace': if (!this.arcSel) return; this.removeHead(); break;
+      case 'Delete': case 'Backspace': if (!this.lineChoice) return; this.removeHead(); break;
       default: return;
     }
     e.preventDefault();
@@ -558,8 +596,62 @@ export class TowerView {
       });
     }
     this.select(sc.selected);
-    this.app.labels.set('tags', this.words);
+    this._setLabels();
     this._cardKey = '';
+  }
+
+  /** Hand the label system everything the tower writes: the sentence and the attention percentages. */
+  _setLabels() {
+    this.app.labels.set('tags', [...this.words, ...this.shares]);
+  }
+
+  // -------------------------------------------------------------- attention
+
+  /** One label per lit tile with the exact share of attention, for example "12%". */
+  _makeShareLabels() {
+    this.shares = [];
+    const firstToken = this.scene.attention.first?.token;
+    for (const item of this.scene.litWords()) {
+      if (item.token === firstToken) continue;                 // the note about the first word gives its share
+      this.shares.push({ token: item.token, text: percent(item.share), cls: 'twr-share', center: true, size: SHARE_TEXT, minPx: 9, maxPx: 17, pos: [0, 0, 0], hide: true });
+    }
+    this._setLabels();
+  }
+
+  /** Keep every percentage on the floor in front of its tile while the floor moves. */
+  _placeShareLabels() {
+    const scene = this.scene;
+    for (const label of this.shares) {
+      label.hide = !scene.tilesOn || !scene.tiles.footOf(label.token, tmp);
+      label.pos[0] = tmp.x;
+      label.pos[1] = tmp.y;
+      label.pos[2] = tmp.z + SHARE_FRONT;
+    }
+  }
+
+  /**
+   * The note about the first word, for example "62% resting on the first word". The first
+   * word takes a large share of attention on most floors, so its tile is not lit unless
+   * the viewer clicks this note.
+   */
+  _updateFirstNote() {
+    const scene = this.scene;
+    const first = scene.attention.first;
+    const note = this.firstNote;
+    const point = first && scene.tilesOn && scene.tiles.footOf(first.token, tmp) ? screenPoint(tmp.setZ(tmp.z + NOTE_FRONT), this.app.camera, this.app.canvas) : null;
+    if (!point) {
+      note.hidden = true;
+      return;
+    }
+    const text = `${percent(first.share)} resting on the first word`;
+    if (note.dataset.text !== text + this._headName()) {
+      note.dataset.text = text + this._headName();
+      note.innerHTML = `<span>${text}</span><small>${this._headName()}</small>`;
+    }
+    note.setAttribute('aria-pressed', scene.showFirst ? 'true' : 'false');
+    note.title = scene.showFirst ? 'Click to stop lighting the first word' : 'Click to light the first word too';
+    note.style.transform = `translate(${point.x.toFixed(1)}px, ${point.y.toFixed(1)}px) translate(-28px, 0)`;
+    note.hidden = false;
   }
 
   // ------------------------------------------------------------ answer card
@@ -666,8 +758,13 @@ export class TowerView {
     const closeUp = this.pose === 'floor';
     sc.slab = closeUp ? 0 : Infinity;
     for (const w of this.words) w.hide = sc.tilesOn;           // close up the tiles carry the words
-    // a clicked arc belongs to one floor, one token and one head
-    if (this.arcSel && (this.arcSel.layer !== Math.round(sc.floor) || this.arcSel.head !== sc.head || !sc.arcList.some((a) => a.from === this.arcSel.from))) this._clearArc();
+    if (sc.attentionVersion !== this._attentionSeen) {
+      this._attentionSeen = sc.attentionVersion;
+      this._makeShareLabels();
+    }
+    this._placeShareLabels();
+    this._updateFirstNote();
+    if (this.lineChoice && !this._lineChoiceStillShown()) this._clearLine();
 
     const whole = Math.round(sc.floor);
     if (whole !== this._whole) { this._whole = whole; this._readouts(); this._legend(); }
@@ -689,10 +786,10 @@ export class TowerView {
     const ex = this.lab.index?.examples ?? [];
     const iv = tr.intervention, recorded = this.lab.recorded();
     const pct = (p) => `${Math.round(p * 100)}%`, word = (t) => esc(plainToken(t));
-    // one line: what was removed and what it did to the answer, or what the clicked arc is
+    // one line: what was removed and what it did to the answer, or what the clicked attention line is
     const note = iv
       ? `<span>Floor ${iv.layer} · head ${iv.head + 1} removed: <b>${word(iv.before.text)} ${pct(iv.before.p)}</b> → <b>${word(iv.after.text)} ${pct(iv.after.p)}</b>${iv.after.text !== iv.before.text ? ` · ${word(iv.before.text)} now ${pct(iv.beforeNow)}` : ''}</span><button id="tw-reset" title="Back to the untouched model">Reset</button>`
-      : this.arcSel ? `<span>Head ${this.arcSel.head + 1} carries ${pct(this.arcSel.w)} of this look</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${this.arcSel.head + 1}</button>` : '';
+      : this.lineChoice ? `<span>Head ${this.lineChoice.head + 1} carries ${pct(this.lineChoice.share)} of this look</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${this.lineChoice.head + 1}</button>` : '';
     const options = ex.map((e) => `<option value="${esc(e.id)}"${e.id === this.lab.exampleId ? ' selected' : ''}>${esc(e.title)}</option>`).join('')
       + (this.lab.exampleId ? '' : '<option value="" selected>Your text</option>');
     this.el.innerHTML = `
@@ -703,12 +800,12 @@ export class TowerView {
         <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
         <button id="tw-play" class="primary" title="${tr.story.length ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.` : 'Ride from the bottom floor to the top (Space)'}">Play</button>
         <button id="tw-whole" title="Show the whole tower (O)">Whole tower</button>
-        <select id="tw-head" aria-label="Attention heads" title="Which of the ${tr.H} attention heads the arcs show ([ and ] step through them)">
+        <select id="tw-head" aria-label="Attention heads" title="Which of the ${tr.H} attention heads the amber highlighting shows ([ and ] step through them)">
           <option value="-1">Average of ${tr.H} heads</option>
           ${Array.from({ length: tr.H }, (_, h) => `<option value="${h}">Head ${h + 1}</option>`).join('')}
         </select>
         <button id="tw-compare" class="${this.compare ? 'active' : ''}" ${tr.meta.sentences.length > 1 && !iv ? '' : 'disabled'} title="Put each sentence of this example in its own tower, side by side, and join the words they share (C). Close up, only the current floor and the ones next to it are drawn.">Compare</button>
-        ${recorded.length ? `<select id="tw-cut" aria-label="Remove an attention head" title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an arc, then press Delete.">
+        ${recorded.length ? `<select id="tw-cut" aria-label="Remove an attention head" title="Run the model again with one attention head switched off. These runs are recorded; they were picked by measuring every head, not by how they look. With the local server you can remove any head: click an amber line, then press Delete.">
           <option value="">Remove a head…</option>
           ${recorded.map((r, k) => `<option value="${k}"${iv && iv.layer === r.layer && iv.head === r.head ? ' selected' : ''}>Floor ${r.layer} · head ${r.head + 1} · ${esc(r.why)}</option>`).join('')}
         </select>` : ''}
@@ -784,12 +881,12 @@ export class TowerView {
     const scaleTop = Math.round(tr.turnScale);
     const word = sc.selected >= 0 ? plainToken(tr.tokens[sc.selected].text) : '';
     const arcs = whole === 0 ? 'Floor 0 is the input: no attention yet'
-      : `Arc = where “${esc(word)}” looks, not why · ${this._headName()}`;
+      : `Amber = where “${esc(word)}” looks, not why · ${this._headName()}`;
     const first = c.scaleExcludesFirst
       ? `<div class="row dim" title="The first token of a sentence is a known outlier in this model: its length explodes after a few layers and its direction then stops changing. It is drawn with its true values, but it is left out when the scale is chosen.">First word: not used to set the scale${c.firstStill ? ` · still on floors ${c.firstStill[0]}–${c.firstStill[1]}` : ''}</div>` : '';
     this.legend.innerHTML = `
       <div class="row" title="How far the token’s 1,024-number state turned between the floor below and this one: the angle between the two. The scale runs from 0° (unchanged) to ${scaleTop}°, the largest turn on floors 2 and up in this example. Floor 1 turns more than that (${c.floor1Deg[0]}–${c.floor1Deg[1]}°) and is drawn at full."><span class="sw glow"></span><span>Bright, lifted, thick = word changed · 0°–${scaleTop}°</span></div>
-      <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word (and to itself, the small loop). Thickness is the share; shares under ${ARC_MIN * 100}% are not drawn, and shares under 6% are drawn at one thin width so that they stay visible. The pulse runs from the word looked at to the word looking. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
+      <div class="row" title="Attention at this floor: the share of its attention the selected word gives to each earlier word and to itself. The percentages are exact. How amber a tile is, is relative to the strongest word other than the first; shares under ${ATTENTION_MIN * 100}% are not shown. Attention shows where a word looks, not why the model answers as it does."><span class="sw arc"></span><span id="twl-arc">${arcs}</span></div>
       ${this.compare ? `<div class="row" title="Where two sentences contain the same token, a bridge joins the two on every floor. Its thickness and brightness are the cosine similarity of the two 1,024-number states: 1 = identical, 0 = unrelated (no bridge). If the selected word is shared, only its bridges are drawn."><span class="sw bridge"></span><span>Bridge = same word in two sentences · thick = alike</span></div>` : ''}
       ${tr.intervention ? '<div class="row" title="One attention head has been switched off at one floor and the model run again from there. The bright tower is the changed run. Behind it, from that floor up, stands a faint copy of the untouched run. A bridge joins each word to its copy: thick means the removal barely changed that state, thin means it changed it a lot (cosine similarity in 1,024 dimensions)."><span class="sw ghost"></span><span>Faint = before the head was removed · bridge = still alike</span></div>' : ''}
       ${first}
@@ -851,4 +948,18 @@ export class TowerView {
     if (n) n.textContent = `Floor ${whole} of ${tr.L}`;
     this.ruler.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('now', Number(b.dataset.f) === whole));
   }
+}
+
+/**
+ * Distance in pixels from the point (x, y) to the straight piece from a to b.
+ * The nearest point of the piece is found by projecting (x, y) onto it; `along` says
+ * how far along the piece that is, from 0 (at a) to 1 (at b).
+ */
+function distanceToSegment(x, y, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy || 1;
+  let along = ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared;
+  along = Math.min(1, Math.max(0, along));
+  return Math.hypot(x - (a.x + along * dx), y - (a.y + along * dy));
 }

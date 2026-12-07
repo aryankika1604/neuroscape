@@ -272,3 +272,12 @@ body.present #question { top: 22px; }
 #ruler button.turn::after { content: ""; position: absolute; right: -7px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: #fff; opacity: .85; }
 #ruler button { position: relative; }
 
+/* Attention on the tower: the percentage in front of a lit tile, and the note about the first word. */
+#labels div.twr-share { font: 600 16px ui-monospace, "SF Mono", Menlo, monospace; padding: 0; margin: 0; color: #ffc46b; }
+#first-note { position: fixed; left: 0; top: 0; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; padding: 5px 10px 6px 26px; font-size: 13px; line-height: 1.25; color: #ffd9a0; background: rgba(17, 26, 43, .9); border: 1px solid rgba(255, 178, 62, .45); border-radius: 9px; cursor: pointer; white-space: nowrap; }
+#first-note[hidden] { display: none; }
+#first-note small { font-size: 11px; color: #8493ad; }
+#first-note::before { content: ""; position: absolute; left: 9px; top: 9px; width: 9px; height: 9px; border: 1.5px solid #ffb23e; border-radius: 2px; }
+#first-note[aria-pressed="true"]::before { background: #ffb23e; }
+#first-note:hover { border-color: #ffb23e; }
+
