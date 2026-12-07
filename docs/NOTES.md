@@ -222,3 +222,15 @@ Every number below comes from running the real model; none is made up.
 - Which examples get a button, and that the bank example is two rows only, is written in `pipeline/build_llm.py` and stored in `data/llm/index.json`. The page reads it from there.
 - The traces were rebuilt because the names changed. A comparison of every file before and after shows the numbers are byte-for-byte the same; only the title (and the new bank question) differ.
 - On the whole tower with two sentences, one more line of text now says what a bridge means: the same word in both sentences, thicker when more alike.
+
+## Second round, step 10: documents and figures
+
+- The README, the "?" page and the report now describe the tower as it is after steps 1 to 9: word tiles, the answer card, amber attention, two rows with meters, two example buttons.
+- The four tower pictures in `report/figures/` were taken again from the finished page.
+- How to show it in two minutes:
+- Open the page and say nothing for seven seconds. It asks "What word comes next?", shows "The capital of Japan is", rides up and stops on floor 24 with "Tokyo" on the card.
+- Point at the tiles: brighter and higher means the word changed more on this floor. Amber means the words that "is" looks at, with the exact share in front.
+- Press the up arrow to floor 28: the card now says "The model's answer: Tokyo 47%".
+- Click "Same word, two meanings", then Play. The meter between the two "bank" tiles goes from 100% to 53% and back to 80%.
+- Open More → Remove a head → floor 1, head 4. The answer "Tokyo" is gone. The row behind shows the model before the change.
+- Still to be written by the team, not by the tool: who did what, and how AI tools were used (README, report, ATTRIBUTION.md), plus the names and the link to the live page.

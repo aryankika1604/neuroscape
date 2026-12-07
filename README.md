@@ -23,7 +23,7 @@ python3 tools/serve.py
 # then open http://127.0.0.1:8000
 ```
 
-That is enough for everything that is recorded: six example sentences and a few "remove a head" runs for each.
+That is enough for everything that is recorded: six examples and a few "remove a head" runs for each.
 
 To type **your own sentence**, or to remove **any** attention head, run the small Python server instead. It serves the same site and runs the model on your machine. It needs [uv](https://docs.astral.sh/uv/). The first run downloads the model (1.2 GB).
 
@@ -40,51 +40,78 @@ Tested in Chrome only. It needs WebGL 2.
 
 ### What you see
 
+When the page opens it asks one question, "What word comes next?", and shows the sentence "The capital of Japan is". It then rides up the tower by itself and stops on the floor where the model's answer, "Tokyo", first becomes its top guess. That takes about 7 seconds. Any click, key or scroll stops the ride and gives you control.
+
+Close up, you look at one floor at a time:
+
 | You see | It means |
 |---|---|
-| Where a ball sits | Only three plain things. Left to right: the order of the words. Up: the floor (layer). Depth: which sentence. No measurement is hidden in the position. |
-| Glow of a ball, and thickness of the line below it | How much that word changed since the floor below. It is the angle between its two states, from 0° (no change) to about 90°. The legend prints the scale. |
-| Arcs on the current floor | Which earlier words the selected word looks at (attention). A thicker arc is a bigger share. A pulse runs from the word looked at to the word looking. It is the average of the 16 attention heads unless you pick one head. |
-| Label next to the last word | The model's best guess for the next word on that floor, with its probability. Faint means unsure. The boxed label on the top floor is the model's real answer. |
-| Bridges between towers (Compare) | The same word in two sentences. Thick and bright means the model treats the two alike on that floor. |
-| A faint tower behind the tower | Only after you remove a head: the model before the change. |
-| White ring | The word you selected. We use a ring, not extra brightness, because brightness already means "how much it changed". |
+| Word tiles in a row | The sentence. Each tile is one piece of text the model reads (a "token"). Pieces of one word sit together: the model splits "fisherman" into "fish" and "erman". |
+| A brighter, higher tile | How much that word changed since the floor below. One scale is used for the whole tower. |
+| Amber tiles with a percentage in front | The earlier words that the selected word looks at on this floor (attention). The number is the exact share. A thin line joins each of them to the selected word. It is the average of the 16 attention heads unless you pick one head. |
+| "78% resting on the first word" | On most floors most of the attention goes to the first word of the sentence. That says little, so the first word is not lit. Click the note to light it too. |
+| The card at the end of the sentence | The model's best guess for the next word on this floor, with up to two runner-ups. Only the card on the top floor is the model's real answer. |
+| White frame around a tile | The word you selected. |
+| Thin outlines above and below | The other floors. |
+| A dot beside a floor number | The top guess changes on that floor. |
 
-Pieces of one word sit together. For example the model splits "fisherman" into "fish" and "erman".
+Where a tile stands means only three things. Left to right: the order of the words. Up: the floor (layer). Front or back: which sentence. No other measurement is hidden in the position. The one exception is small: a tile that changed more stands a little higher.
 
-### How to move
+**Two sentences.** "Same word, two meanings" puts a second sentence behind the first, as a second row. Where both rows have the same word, a meter between the two tiles says how alike the model's two versions of that word are on this floor, from 0% to 100%.
 
-- **Scroll**, or **↑ ↓**: one floor up or down. The camera glides.
+**The whole tower** (in the More menu, or press O) shows all 29 floors at once. There each word on each floor is a ball. A brighter ball and a thicker line below it mean the word changed more on that floor. With two sentences, a bridge joins the same word on every floor; a thicker bridge means more alike.
+
+Short labels on the screen say these things where they apply. The **?** button explains everything on one page.
+
+### Controls
+
+On the strip at the bottom:
+
+- **Guess the next word** and **Same word, two meanings**: the two main examples.
+- **▼ ▲**: one floor down or up. The mouse wheel and the **↑ ↓** keys do the same.
+- **Play** (or Space): a ride up the tower with a few short captions.
+
+Also:
+
 - **← →**: the next or previous word.
-- **Click a ball**: details in a small drawer (top 5 guesses, what it looks at, how alike it is to the same word in other sentences).
+- **Click a tile**: details in a small drawer (how much it changed, the top 5 guesses, what it looks at, how alike it is to the same word in the other row).
 - **Drag** to turn the view. **Pinch** or **Ctrl + scroll** to zoom.
-- **Space**: play. A ride up the tower with a few short captions. **O**: the whole tower.
-- When you open the page it plays the first example by itself, up to the floor where the answer appears. Any click, key or scroll stops the ride and gives you control.
-- **C**: compare. Each sentence of the example gets its own tower, side by side.
-- **[ ]**: step through the attention heads.
-- **P**: hide all controls and go full screen. **Esc** or **P** brings them back.
 - The ruler on the left lists the floors. Click a number to go there.
-- **?** explains everything on one page. Hover over any control for a short explanation.
+- **P**: hide all controls and go full screen. **Esc** or **P** brings them back.
+
+In the **More** menu:
+
+- Four more examples.
+- **Whole tower** (O).
+- **Compare two sentences** (C): put a second sentence of the example behind the first.
+- **Attention head**: show one of the 16 heads, not their average. The **[ ]** keys step through them.
+- **Remove a head**: see below.
+- Other views: Space view (the Lab's earlier view), Your text, and the concept map's Fusion, Lens and Tour.
 
 ### Examples and what they show
 
-Each caption in a story is checked by code against the model (`pipeline/build_llm.py`).
+Each caption in a ride is checked by code against the model (`pipeline/build_llm.py`).
 
-- **One word, three contexts.** "bank" ends three sentences. At floor 0 the three are identical. By floor 9 the river bank is least like the two money banks (similarity 0.53). At the top it has partly come back (about 0.8). The two money banks stay close on every floor (never below 0.87).
-- **Watching an answer form.** "The capital of Japan is". From floor 17 the model expects a blank. "Tokyo" becomes the top guess at floor 24 and stays. The real answer is Tokyo, 47%.
-- **The model cannot see ahead.** Two sentences that differ only in the last word. Every earlier word is exactly the same in both, on every floor.
-- **Copying a pattern.** "red blue green yellow red blue green yellow red blue". On floor 4, head 11 puts 71% of its attention on the earlier "green". The answer is "green", 75%.
-- **Three senses of one word.** "spring" as a season, a coil and a water source. The three are furthest apart around floor 7.
-- **Singular or plural?** "The dog near the trees". On floor 18 the model wrongly guesses "are". From floor 25 it settles on "is".
+- **Guess the next word.** "The capital of Japan is". From floor 17 the model expects a blank. "Tokyo" becomes the top guess at floor 24 and stays. The real answer on the top floor is Tokyo, 47%.
+- **Same word, two meanings.** "The fisherman sat on the river bank" and "She deposited the money in the bank". At floor 0 the two "bank" are 100% alike, because the word has no context yet. By floor 9 they are least alike, 53%. At the top they are closer again, 80%.
+
+In the More menu:
+
+- **Same start, different last word.** Two sentences that differ only in the last word. Every earlier word is exactly the same in both, on every floor, so every meter reads 100%.
+- **Continuing a pattern.** "red blue green yellow red blue green yellow red blue". On floor 4, head 11 puts 71% of its attention on the earlier "green". The answer is "green", 75%.
+- **Spring: a season or a coil?** "spring" in two sentences. The two are least alike on floor 7, 56%, and drift back together higher up.
+- **"is" or "are"?** "The dog near the trees". On floor 18 the model wrongly guesses "are". From floor 25 it settles on "is".
+
+The bank and spring files each hold a third sentence. The tower shows two rows at most. For spring, clicking the third sentence in the drawer makes it the second row. For bank, the tower shows only the first two.
 
 ### Remove a head
 
 A model has many small parts called attention heads: 16 on each floor. You can switch one off and run the model again.
 
-- Click an arc, then press **Delete**. An arc is the average of 16 heads, so the program picks the head that carries most of it and tells you which.
-- Or choose one from the **Remove a head…** menu. Those runs are recorded, so they work without the server. They are for the first sentence of each example.
-- The bright tower is the new run. Behind it, from that floor up, is a faint copy of the old run. Short bridges show how much each word changed.
-- One line gives the answer before and after. **Reset** brings the untouched model back.
+- Choose one under **More → Remove a head**. Those runs are recorded, so they work without the server. They are for the first sentence of each example.
+- Or, with the local server running: click an amber line, then press **Delete**. A line is the average of 16 heads, so the program picks the head that carries most of it and tells you which.
+- The front row, "after", is the new run. The row behind it, "before", is the untouched run. A meter for every word says how alike the two are.
+- One line under the strip gives the answer before and after. The card names the old guess where it differs. **Reset** brings the untouched model back.
 
 We did not pick the recorded ones by hand. The program tried all 448 heads for each example and kept the one that hurts the answer most and the one that helps it most. Some results are messy, and we show them as they are:
 
@@ -94,10 +121,12 @@ We did not pick the recorded ones by hand. The program tried all 448 heads for e
 ### Things to keep in mind
 
 - Guesses on low floors are rough. The model was only trained to be read at the top.
+- Some guesses are not words: a blank, a space or a new line. The card says so in words, for example "(a blank)".
 - Attention shows where a word looks, not why the model answers as it does.
 - Gliding between floors is animation. The model has no "floor 7.4".
-- The first word of a sentence behaves oddly in this model: it changes a lot on floors 1 to 3 and then almost freezes. We draw it as it is, but it is not used to set the glow scale.
-- From floor 4 up, most of the averaged attention goes to the first word. That is what this model does.
+- Floor 1 changes every word much more than any later floor. So the brightness scale is set by floors 2 to 28, and floor 1 is drawn at full.
+- The first word of a sentence behaves oddly in this model: it changes a lot on floors 1 to 3 and then almost freezes. We draw it as it is, but it is not used to set the brightness scale.
+- How amber a tile is, is relative to the strongest word other than the first on that floor. The printed percentages are exact. Shares under 2% are not shown.
 - The model is small (0.6 billion parameters). A bigger one may behave differently.
 
 ## Concept map
@@ -115,13 +144,16 @@ Search and adding things download the CLIP model once (about 127 MB for text, 17
 
 ## Links that open a certain view
 
-- `?trace=bank&floor=9&compare=1` : an example, a floor, compare on
+- `?trace=bank&floor=9` : an example and a floor. The examples are `capital`, `bank`, `lookahead`, `repeat`, `spring` and `agreement`.
+- `?trace=lookahead&floor=14&compare=1` : compare on
 - `?trace=capital&story=1` : play the ride with captions
 - `?trace=repeat&cut=2-5` : floor 2, head 5 removed
 - `?trace=repeat&floor=4&head=11` : one attention head instead of the average
 - `?mode=explore` : the concept map. Also `?select=dog`, `?fusion=doctor,robot&alpha=0.5`, `?lens=nature,technology`, `?q=volcano`, `?layout=pca&honesty=1`, `?tour=1`
 - `?view=space&trace=capital&layer=24` : the earlier Space view. Old links with `table=1` or `paths=all` also open it.
 - `?nointro=1` skips the map's opening animation. `?debug=1` shows a frame-rate meter.
+
+A link that names a view does not start the ride by itself. Only the plain address does.
 
 ## How it is built
 
@@ -137,28 +169,32 @@ CLIP, 2,226 words and 612 photos                src/ui/        tabs, menus, help
 ```
 
 - `pipeline/llm_trace.py` runs the model and records everything the tower needs.
-- `pipeline/build_llm.py` writes the example files. It stops with an error if any story caption is not true.
+- `pipeline/build_llm.py` writes the example files. It stops with an error if any caption of a ride is not true. It also says which examples get a button.
 - `pipeline/check_llm.py` checks the recorded numbers against the model (list below).
 - `pipeline/llm_server.py` is the optional local server: `POST /api/trace` for your own sentence, `POST /api/intervene` to remove a head.
-- `src/lab/tower.js` draws the tower. `src/lab/towerView.js` handles the camera, input and the on-screen controls. `src/lab/trace.js` reads the files.
+- `src/lab/tower.js` draws the tower: floors, balls, columns, attention lines and bridges.
+- `src/lab/tiles.js` draws the word tiles. `src/lab/card.js` is the answer card. `src/lab/meters.js` is the "how alike" meters.
+- `src/lab/towerView.js` handles the camera, input, the ride and the on-screen controls. `src/lab/trace.js` reads the files.
 - The example files are small: all 19 together are 2.5 MB, the largest is 286 kB.
+- A guide to the code, file by file, is in [`docs/CODE_TOUR.md`](docs/CODE_TOUR.md).
 
 ## Where the computer graphics is
 
 | CS460 topic | In the tower | File |
 |---|---|---|
-| 3D transformations | One instance matrix per ball and per floor plate (translate and scale). The layout itself is a mapping from (word, floor, sentence) to x, y, z. | `src/lab/tower.js` |
+| 3D transformations | One instance matrix per word tile, per ball and per floor plate (translate and scale). The layout itself is a mapping from (word, floor, sentence) to x, y, z. | `src/lab/tower.js`, `src/lab/tiles.js` |
 | Camera and projection | The camera is fitted by projecting the 8 corners of a box by hand with the camera's own basis and field of view, then moving until they fit the free screen area. Floor travel moves the camera and its orbit centre together, so your viewing angle is kept. A 28° lens keeps the columns nearly parallel. | `src/lab/towerView.js`, `src/interact/cameraRig.js` |
-| Lighting and materials | Balls are lit by hand: ambient + Lambert + Blinn-Phong + Fresnel rim, plus emitted light that is linear in the data value. | `src/shaders/tower.glsl.js` |
-| Custom shaders (GLSL) | Floor plates (anti-aliased grid from screen-space derivatives, bright edge, current floor highlighted, far floors faded), balls, columns, rings, and a height cut that hides floors instead of dimming them. | `src/shaders/tower.glsl.js` |
-| Geometry manipulation | Columns, attention arcs and bridges are tubes built vertex by vertex (rings swept along a curve with parallel-transport frames). Radius is set per tube from the data. Arcs are quadratic Bezier curves. | `src/scene/tube.js`, `src/lab/tower.js` |
-| Raycasting and picking | Balls: a ray from the camera and a hand-written ray-to-point distance test, returning (word, floor). Arcs: their sample points are projected to the screen and the click is tested against the polyline. Hidden balls cannot be picked. | `src/interact/picker.js`, `src/lab/towerView.js` |
-| Animation and interpolation | Eased floor travel, quaternion slerp for camera flights, eased field of view, pulses that travel along arcs in the shader. | `src/lab/towerView.js`, `src/interact/cameraRig.js`, `src/shaders/flow.glsl.js` |
-| Instancing and performance | All balls are one instanced draw call, all floors another. Geometry is rebuilt only when something changes. 60 fps with three towers. | `src/lab/tower.js` |
-| Text in 3D | Labels are placed by projecting world positions to the screen and are sized in world units, so they grow and shrink like objects in the scene. | `src/scene/labels.js` |
+| Texture mapping | The words on the tiles come from one texture. Every word is drawn once into a canvas (an atlas), and each tile carries the rectangle of its word as a per-instance attribute. | `src/lab/tiles.js`, `src/shaders/tower.glsl.js` |
+| Lighting and materials | Balls are lit by hand: ambient + Lambert + Blinn-Phong + Fresnel rim, plus emitted light that is linear in the data value. Tiles get their brightness from the data value in the same way. | `src/shaders/tower.glsl.js` |
+| Custom shaders (GLSL) | Floor plates (anti-aliased grid and an outline that stays at least 1.5 pixels wide, both from screen-space derivatives; the current floor in full, the others as outlines), word tiles (text, amber mix, white frame), balls and columns. | `src/shaders/tower.glsl.js` |
+| Geometry manipulation | Columns, attention lines and bridges are tubes built vertex by vertex (rings swept along a curve with parallel-transport frames). The radius of columns and bridges is set from the data. Attention lines are quadratic Bezier curves. | `src/scene/tube.js`, `src/lab/tower.js` |
+| Raycasting and picking | Tiles: a ray from the camera is intersected with the front rectangle of every tile, by hand. Balls: a hand-written ray-to-point distance test, returning (word, floor). Attention lines: their sample points are projected to the screen and the click is tested against the polyline. | `src/lab/tiles.js`, `src/interact/picker.js`, `src/lab/towerView.js` |
+| Animation and interpolation | Eased floor travel, quaternion slerp for camera flights, eased field of view. The ride is a small timeline of floors and captions. | `src/lab/towerView.js`, `src/interact/cameraRig.js` |
+| Instancing and performance | All tiles are one instanced draw call, all balls another, all floors another. Geometry is rebuilt only when something changes. 60 fps with two rows. | `src/lab/tower.js`, `src/lab/tiles.js` |
+| Text and overlays in 3D | Labels, the answer card and the meters are placed by projecting a 3D point to the screen every frame. Labels are sized in world units, so they grow and shrink like objects in the scene. | `src/scene/labels.js`, `src/lab/card.js`, `src/lab/meters.js` |
 | Post-processing | Bloom through `EffectComposer`. | `src/core/renderer.js` |
 
-The concept map adds: a point cloud with hand-written size attenuation, one "morph" mechanism for all layout changes, lit planets, a texture atlas on camera-facing quads, a procedural skybox, and fly mode. See `src/scene/` and `src/shaders/`.
+The concept map adds: a point cloud with hand-written size attenuation, one "morph" mechanism for all layout changes, lit planets, a texture atlas on camera-facing quads, a procedural skybox, pulses that travel along tubes in a shader, and fly mode. See `src/scene/` and `src/shaders/`.
 
 ## What we checked
 
@@ -168,11 +204,19 @@ The concept map adds: a point cloud with hand-written size attenuation, one "mor
 - Every attention row sums to 1 and never looks at a later word. The average over heads is still a distribution.
 - The guess read at the top floor equals the model's real output (largest difference 4e-5).
 - The same word is identical at floor 0 in any sentence. Identical beginnings give identical states on every floor.
-- "Change" equals 1 − cosine of the two states, recomputed a second way. The scale is the largest angle among non-first words. No such word is clipped. The first word turns less than 1° per floor on floors 4 to 26.
+- "Change" equals 1 − cosine of the two states, recomputed a second way. The brightness scale is the largest change on floors 2 to 28 among words other than the first. On floor 1 every word changes more than that, which is why floor 1 is drawn at full. The first word hardly changes on floors 4 to 26.
+- The floor where the answer appears is where the guesses say it is ("Tokyo" from floor 24).
+- What the answer card shows: guesses in falling order, never more than 100% together, and on the top floor exactly the model's own top three.
+- For every word after the first, on every floor, some word other than the first gets attention (the smallest such share is 1.5%). So there is always something for the amber scale to be relative to.
+- The "how alike" number stored in the file equals the one worked out again from two fresh runs, on every floor (largest gap 1.5e-5). For "bank": 100% at floor 0, 53% at floor 9, 80% at the top.
+- The example list: two examples have a button, all six still have their file, and the two-row example is the river sentence and one money sentence.
 - The model has 16 heads of width 128, so 2,048 numbers before they are mapped back to 1,024, with no bias. These sizes are read from the loaded model, not assumed.
 - The attention output is exactly the sum of the 16 heads' parts. Removing a head removes exactly its part and nothing else. Floors below it are identical bit for bit.
 
-Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **140 checks** pass (86 for the tower, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max. The tower tests also pass against a plain static server with no model running (81 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 tools/serve.py --port 8765`.
+Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **207 checks** pass (116 for the tower, 31 for the first look and the links, 6 for the first ten seconds, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max.
+
+- `e2e_ten_seconds.mjs` opens the page and touches nothing. Within 10 seconds the page must show the question, the sentence and the model's final guess. On this machine it takes about 6.6 seconds.
+- The tower tests also pass against a plain static server with no model running (111 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 tools/serve.py --port 8765`.
 
 Earlier measurements for the concept map are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
 
@@ -198,11 +242,11 @@ Run the browser tests (start `llm_server.py` first):
 cd tools/tests && npm install && npm test
 ```
 
-Retake a report figure: `node shot.mjs "?trace=capital" ../../report/figures/tower.png 4800`
+Retake a report figure: `node shot.mjs "?trace=capital" ../../report/figures/tower.png 4800`. The four tower figures were taken from `?trace=capital`, `?trace=capital&floor=24`, `?trace=bank&floor=9` and `?trace=capital&cut=1-4&floor=28`.
 
 ## Limits
 
-- The tower shows one small model on short sentences (at most 24 word pieces each, at most 4 sentences).
+- The tower shows one small model on short sentences (at most 24 word pieces each, at most 4 sentences), and two sentences at a time.
 - Without the local server you can only see what was recorded.
 - Tested in Chrome on a laptop. Phones are not a target.
 - In the concept map, a 3D picture of 512 dimensions is only an approximation. The Honesty view shows where it is wrong.
