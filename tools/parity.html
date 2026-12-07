@@ -33,42 +33,109 @@
 
   const MODEL = 'Xenova/clip-vit-base-patch32';
   const DTYPE = new URLSearchParams(location.search).get('dtype') ?? 'fp16';
+  const PASS_MEAN = 0.97;        // the average similarity must be at least this
+  const PASS_MINIMUM = 0.95;     // and so must the similarity of every single phrase
   const verdict = document.getElementById('verdict');
-  const unit = (v) => { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s); return Array.from(v, (x) => x / s); };
-  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 
-  try {
+  /** A copy of the vector scaled to length 1: every number is divided by the length. */
+  function unit(vector) {
+    let length = 0;
+    for (const x of vector) length += x * x;
+    length = Math.sqrt(length);
+    const out = [];
+    for (const x of vector) out.push(x / length);
+    return out;
+  }
+
+  /** Dot product. For two vectors of length 1 this is their cosine similarity. */
+  function dot(a, b) {
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum = sum + a[i] * b[i];
+    return sum;
+  }
+
+  /** The average of a list of numbers. */
+  function mean(values) {
+    let sum = 0;
+    for (const value of values) sum += value;
+    return sum / values.length;
+  }
+
+  /** Embed a list of texts with the model in this browser. Returns one unit vector per text. */
+  async function embed(tokenizer, model, texts) {
+    const { text_embeds } = await model(tokenizer(texts, { padding: true, truncation: true }));
+    const [rowCount, dim] = text_embeds.dims;         // one row of `dim` numbers per text
+    const vectors = [];
+    for (let r = 0; r < rowCount; r++) {
+      vectors.push(unit(text_embeds.data.subarray(r * dim, (r + 1) * dim)));
+    }
+    return vectors;
+  }
+
+  /**
+   * The ensemble vector of every phrase, made the same way as in the pipeline: put the phrase
+   * into every template, embed each sentence, add the unit vectors up and scale the sum to length 1.
+   */
+  async function embedEnsemble(tokenizer, model, fixture, single) {
+    const sums = [];       // one list of zeros per phrase, as long as a vector
+    for (let i = 0; i < fixture.strings.length; i++) sums.push(new Array(single[0].length).fill(0));
+    for (const template of fixture.templates) {
+      const sentences = fixture.strings.map((phrase) => template.replace('{}', phrase));
+      const vectors = await embed(tokenizer, model, sentences);
+      for (let i = 0; i < vectors.length; i++) {
+        for (let j = 0; j < vectors[i].length; j++) sums[i][j] += vectors[i][j];
+      }
+    }
+    const ensemble = [];
+    for (const sum of sums) ensemble.push(unit(sum));
+    return ensemble;
+  }
+
+  /** Cosine similarity of each vector with the one the pipeline stored for the same phrase. */
+  function cosines(vectors, expected) {
+    const result = [];
+    for (let i = 0; i < vectors.length; i++) result.push(dot(vectors[i], expected[i]));
+    return result;
+  }
+
+  /** One table cell. */
+  function cell(text, className) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (className) td.className = className;
+    return td;
+  }
+
+  /** One table row per phrase: the phrase and its two similarities. */
+  function showRows(phrases, cosSingle, cosEnsemble) {
+    const rows = document.getElementById('rows');
+    for (let i = 0; i < phrases.length; i++) {
+      const tr = document.createElement('tr');
+      tr.append(cell(phrases[i]), cell(cosSingle[i].toFixed(4), 'n'), cell(cosEnsemble[i].toFixed(4), 'n'));
+      rows.appendChild(tr);
+    }
+  }
+
+  /** Run the whole check and show the verdict. */
+  async function run() {
     const fixture = await (await fetch('parity_fixture.json')).json();
     const tokenizer = await AutoTokenizer.from_pretrained(MODEL);
     const model = await CLIPTextModelWithProjection.from_pretrained(MODEL, { dtype: DTYPE, device: 'wasm' });
-    const embed = async (texts) => {
-      const { text_embeds } = await model(tokenizer(texts, { padding: true, truncation: true }));
-      const [n, d] = text_embeds.dims;
-      return Array.from({ length: n }, (_, i) => unit(text_embeds.data.subarray(i * d, (i + 1) * d)));
-    };
 
-    const single = await embed(fixture.strings);
-    const acc = fixture.strings.map(() => new Array(single[0].length).fill(0));
-    for (const tpl of fixture.templates) {
-      const e = await embed(fixture.strings.map((s) => tpl.replace('{}', s)));
-      e.forEach((v, i) => v.forEach((x, j) => { acc[i][j] += x; }));
-    }
-    const ens = acc.map(unit);
+    const single = await embed(tokenizer, model, fixture.strings);
+    const ensemble = await embedEnsemble(tokenizer, model, fixture, single);
+    const cosSingle = cosines(single, fixture.single);
+    const cosEnsemble = cosines(ensemble, fixture.ensemble);
+    showRows(fixture.strings, cosSingle, cosEnsemble);
 
-    const cosS = single.map((v, i) => dot(v, fixture.single[i]));
-    const cosE = ens.map((v, i) => dot(v, fixture.ensemble[i]));
-    const rows = document.getElementById('rows');
-    fixture.strings.forEach((s, i) => {
-      const tr = document.createElement('tr');
-      const td = (text, cls) => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; };
-      tr.append(td(s), td(cosS[i].toFixed(4), 'n'), td(cosE[i].toFixed(4), 'n'));
-      rows.appendChild(tr);
-    });
-    const mean = (a) => a.reduce((x, y) => x + y) / a.length;
-    const ok = mean(cosE) >= 0.97 && Math.min(...cosE) >= 0.95;
-    verdict.textContent = `${ok ? 'PASS' : 'FAIL'} (${DTYPE}): ensemble mean cosine ${mean(cosE).toFixed(4)}, minimum ${Math.min(...cosE).toFixed(4)} (single template mean ${mean(cosS).toFixed(4)})`;
+    const ok = mean(cosEnsemble) >= PASS_MEAN && Math.min(...cosEnsemble) >= PASS_MINIMUM;
+    verdict.textContent = `${ok ? 'PASS' : 'FAIL'} (${DTYPE}): ensemble mean cosine ${mean(cosEnsemble).toFixed(4)}, minimum ${Math.min(...cosEnsemble).toFixed(4)} (single template mean ${mean(cosSingle).toFixed(4)})`;
     verdict.classList.add(ok ? 'pass' : 'fail');
-    window.parity = { ok, mean: mean(cosE), min: Math.min(...cosE) };
+    window.parity = { ok, mean: mean(cosEnsemble), min: Math.min(...cosEnsemble) };
+  }
+
+  try {
+    await run();
   } catch (err) {
     verdict.textContent = `Could not run the check: ${err.message}`;
     verdict.classList.add('fail');
