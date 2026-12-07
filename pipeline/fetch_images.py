@@ -200,9 +200,12 @@ def commons_candidate(page):
     We skip files without a thumbnail, animations and drawings (.gif, .svg),
     files that are not CC0, small files, and very wide or very tall files.
     """
-    image_info = (page.get("imageinfo") or [{}])[0]
+    # Every answer below may be missing; then we carry on with an empty value.
+    image_info_list = page.get("imageinfo") or [{}]
+    image_info = image_info_list[0]
     metadata = image_info.get("extmetadata", {})
-    licence = metadata.get("LicenseShortName", {}).get("value", "")
+    licence_entry = metadata.get("LicenseShortName", {})
+    licence = licence_entry.get("value", "")
     file_name = page["title"].removeprefix("File:")
     if not image_info.get("thumburl"):
         return None
@@ -217,7 +220,8 @@ def commons_candidate(page):
         return None
     # Commons has no short id, so we make one from the file's title.
     title_hash = hashlib.sha1(page["title"].encode()).hexdigest()
-    artist = metadata.get("Artist", {}).get("value", "")
+    artist_entry = metadata.get("Artist", {})
+    artist = artist_entry.get("value", "")
     return {
         "id": "wm-" + title_hash[:16],
         "download": image_info["thumburl"],
@@ -240,7 +244,8 @@ def search_commons(term, limit):
     })
     if response is None:
         return None
-    pages = response.json().get("query", {}).get("pages", {}).values()
+    query = response.json().get("query", {})
+    pages = query.get("pages", {}).values()
     candidates = []
     for page in sorted(pages, key=position_in_search_results):
         candidate = commons_candidate(page)
