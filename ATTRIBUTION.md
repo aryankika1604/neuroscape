@@ -60,6 +60,7 @@ The roughly 2,200 words and phrases in `pipeline/concepts/*.txt` were written by
   - everything in `src/` (JavaScript and the GLSL shaders in `src/shaders/`)
   - everything in `pipeline/` (Python)
   - everything in `tools/` (the local server, the browser tests, the parity page)
+- A later pass that simplified the code so that it is easier to read, without changing what it does, was also done with Claude Code.
 - The CLIP model itself is the subject of the visualisation; it is used as published.
 
 > **For the team, before submitting:** this section is an academic statement and must describe what actually happened. Add what each of you did (design decisions, review, testing on your own machines, changes you made by hand), and delete this note.
