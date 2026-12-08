@@ -2,23 +2,21 @@
 
 import { loadUniverse } from './data/loader.js';
 import { App } from './app.js';
-import { Tour } from './interact/tour.js';
 import { Lab } from './lab/lab.js';
-import { initPanel } from './ui/panel.js';
 import { initSearch } from './ui/search.js';
-import { initContext } from './ui/context.js';
 import { initWords, startFirstLook } from './ui/words.js';
 import { initChrome, toast } from './ui/chrome.js';
 import { bus, state } from './core/state.js';
 
-// A link with one of these parameters names something on the concept map, so it opens the map.
-const MAP_PARAMS = ['select', 'fusion', 'lens', 'q', 'layout', 'honesty', 'cat', 'tour', 'fly'];
+// A link with one of these parameters names something on the Related words tab, so it opens that tab.
+const WORDS_PARAMS = ['select', 'q', 'fly'];
+// Links written for the concept map that this tab replaced. They also open the tab, and nothing else.
+const OLD_MAP_PARAMS = ['fusion', 'alpha', 'ride', 'lens', 'layout', 'honesty', 'cat', 'tour'];
 // A link with one of these parameters asks for a particular state of the LLM Lab.
 const LAB_PARAMS = ['trace', 'floor', 'layer', 'token', 'head', 'cut', 'compare', 'view', 'table', 'paths', 'attn'];
 
 const STATS_URL = 'https://cdn.jsdelivr.net/npm/stats.js@0.17.0/+esm';     // the frame-rate meter of ?debug
 const LOADING_FADE_MS = 900;         // the loading screen fades out for this long, then it is removed
-const LAYER_LINK_DELAY_MS = 1700;    // ?layer= waits until the move into Layers mode has finished
 const LAB_WAIT_TRIES = 100;          // wait up to 100 x 50 ms for the lab's first example to load
 const LAB_WAIT_MS = 50;
 
@@ -38,14 +36,10 @@ async function main() {
   loadMessage.textContent = `${data.meta.nText.toLocaleString()} concepts · ${data.meta.nImage.toLocaleString()} images`;
 
   const app = new App(data, document.getElementById('scene'), document.getElementById('labels'));
-  const tour = new Tour(app);
   app.lab = new Lab(app);
-  initChrome(app, tour);
-  initPanel(app);
+  initChrome(app);
   initSearch(app);
-  initContext(app);
   initWords(app);
-  bus.on('added', (index) => toast(`“${app.u.labels[index]}” is now part of the map.`));
 
   if (params.has('debug')) await addFrameRateMeter();
   window.neuroscape = app;        // handy in the console: neuroscape.select(neuroscape.u.find('dog'))
@@ -54,10 +48,10 @@ async function main() {
   const onMap = linkOpensMap(params);
   app.start({ onMap });
   if (!onMap) app.setMode('llm');
-  if (isPlainMapLink(params)) startFirstLook(app);
+  if (onMap && !namesAWord(params)) startFirstLook(app);
   loading.classList.add('done');
   setTimeout(() => loading.remove(), LOADING_FADE_MS);
-  applyDeepLink(app, tour, params);
+  applyDeepLink(app, params);
 }
 
 /** Move the loading bar. `fraction` runs from 0 to 1. */
@@ -74,31 +68,30 @@ async function addFrameRateMeter() {
   bus.on('frame', () => stats.update());
 }
 
-/** True if the link names something on the concept map (otherwise the app opens on the LLM Lab). */
+/** True if the link opens the Related words tab (otherwise the app opens on the LLM Lab). */
 function linkOpensMap(params) {
   const mode = params.get('mode');
-  if (mode && mode !== 'llm') return true;
-  for (const name of MAP_PARAMS) {
+  if (mode && mode !== 'llm') return true;       // explore, and the old modes fusion, layers and lens
+  for (const name of [...WORDS_PARAMS, ...OLD_MAP_PARAMS]) {
     if (params.has(name)) return true;
   }
-  if (layerMeansMapLayer(params)) return true;
+  if (layerMeansOldMapLayer(params)) return true;
   return false;
 }
 
-/** True for ?mode=explore with nothing else named: the tab opens with no word chosen yet. */
-function isPlainMapLink(params) {
-  if (params.get('mode') !== 'explore') return false;
-  for (const name of MAP_PARAMS) {
-    if (params.has(name)) return false;
+/** True if the link itself says what the tab should show, so the page must not choose a word. */
+function namesAWord(params) {
+  for (const name of WORDS_PARAMS) {
+    if (params.has(name)) return true;
   }
-  return !params.has('layer');
+  return false;
 }
 
 /**
  * layer= has two meanings. In a link to the lab (mode=llm, or any other lab parameter such as view= or trace=)
- * it is another word for floor=. On its own it means the Layers mode of the map.
+ * it is another word for floor=. On its own it is an old link to the Layers mode of the concept map.
  */
-function layerMeansMapLayer(params) {
+function layerMeansOldMapLayer(params) {
   if (!params.has('layer')) return false;
   if (params.get('mode') === 'llm') return false;
   for (const name of LAB_PARAMS) {
@@ -108,59 +101,28 @@ function layerMeansMapLayer(params) {
 }
 
 // A URL can open the app in a particular state, e.g.
-//   ?floor=9&trace=bank   ?mode=explore   ?select=dog   ?fusion=doctor,robot&alpha=0.5   ?mode=layers&layer=4
-//   ?layout=pca&honesty=1   ?lens=past,future   ?q=underwater research laboratory   ?tour=1
-async function applyDeepLink(app, tour, params) {
+//   ?floor=9&trace=bank   ?mode=explore   ?select=dog   ?q=underwater research laboratory   ?fly=1
+async function applyDeepLink(app, params) {
   try {
-    applySelectionLink(app, params);
-    await applyModeLink(app, tour, params);
+    if (params.get('mode')) app.setMode(params.get('mode'));
+    if (state.mode === 'llm') {
+      await openLab(app.lab, params);
+      return;
+    }
+    await applyWordsLink(app, params);
   } catch (err) {
     toast(err.message);
   }
 }
 
-/** The parameters that choose what is shown on the map: layout=, honesty=, cat=, select=, fusion=. */
-function applySelectionLink(app, params) {
-  const u = app.u;
-  if (params.get('layout')) app.setLayout(params.get('layout'));
-  if (params.has('honesty')) app.setHonesty(true);
-  if (params.get('cat')) {
-    const category = u.categories.find((candidate) => candidate.slug === params.get('cat'));
-    if (category) app.setCategory(category.id);
-  }
+/** The parameters of the Related words tab: select= (a stored word), q= (any phrase), fly=. */
+async function applyWordsLink(app, params) {
   if (params.get('select')) {
-    const index = u.find(params.get('select'));
+    const index = app.u.find(params.get('select'));
     if (index >= 0) app.select(index);
-  }
-  if (params.get('fusion')) {
-    // fusion=doctor,robot   optionally with alpha=0.5 (where on the path) and ride=1
-    const labels = params.get('fusion').split(',');
-    const first = u.find(labels[0]);
-    let second = -1;                       // a link with only one name blends nothing
-    if (labels.length > 1) second = u.find(labels[1]);
-    app.setMode('fusion');
-    if (first >= 0 && second >= 0) app.setFusion(first, second);
-    if (params.get('alpha')) app.setFusionAlpha(Number(params.get('alpha')));
-    if (params.has('ride')) app.playFusion();
-  }
-}
-
-/** The parameters that choose a mode or start something: mode=, the lab's own, layer=, lens=, q=, fly=, tour=. */
-async function applyModeLink(app, tour, params) {
-  if (params.get('mode')) app.setMode(params.get('mode'));
-  if (state.mode === 'llm') await openLab(app.lab, params);
-  if (params.get('layer') && layerMeansMapLayer(params)) {
-    app.setMode('layers');
-    setTimeout(() => app.setLayer(Number(params.get('layer'))), LAYER_LINK_DELAY_MS);
-  }
-  if (params.get('lens')) {
-    const [from, to] = params.get('lens').split(',');
-    app.setMode('lens');
-    await app.applyLens(from, to);
   }
   if (params.get('q')) await app.choosePhrase(params.get('q'));
   if (params.has('fly')) app.toggleFly();
-  if (params.has('tour')) tour.start();
 }
 
 // Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=;

@@ -169,11 +169,12 @@ export class Lab {
     this.probeServer();
   }
 
-  /** The Lab is closed. */
+  /** The Lab is closed: its views and its strip of controls go. */
   exit() {
     this.active = false;
     this.playing = false;
     this._hideAll();
+    this.el.hidden = true;
   }
 
   /** Hide both views and everything they have on screen. */

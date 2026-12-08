@@ -124,7 +124,7 @@ console.log(hasServer ? 'local model server found: running every check' : 'no mo
 const open = await ev(() => {
   const shown = (id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).display !== 'none'; };
   return { tab: document.querySelector('#tabs .active').textContent, tabs: [...document.querySelectorAll('#tabs button')].map((b) => b.textContent).join(), lab: neuroscape.lab.active,
-    search: shown('search'), tools: shown('modes'), chip: shown('model-chip'), upload: shown('btn-upload'), side: shown('labside'), lens: shown('lenstable'), panel: shown('panel'), hint: shown('hint'),
+    search: shown('search'), words: shown('words'), chip: shown('model-chip'), reset: shown('btn-reset'), side: shown('labside'), lens: shown('lenstable'), panel: shown('panel'), hint: shown('hint'),
     paragraphs: document.querySelectorAll('#context p, #ruler p, #panel p, #topbar p').length, universe: neuroscape.cloud.mesh.visible,
     strip: [...document.querySelector('#context .row.tower').children].map((e) => e.id).join(),
     inMore: [...document.querySelectorAll('#more-tower button[id], #more-tower select')].map((e) => e.id).join(), moreShown: !document.getElementById('more').hidden,
@@ -132,7 +132,7 @@ const open = await ev(() => {
 });
 const openHints = await readHints();
 check('the page opens on the LLM Lab; "Related words" is the second tab', open.tab === 'LLM Lab' && open.tabs === 'LLM Lab,Related words' && open.lab && !open.universe, open);
-check('no side panels and no paragraphs in the main view; map tools are hidden', !open.side && !open.lens && !open.panel && !open.search && !open.tools && !open.chip && !open.upload && !open.hint && open.paragraphs === 0, open);
+check('no side panels and no paragraphs in the main view; the controls of the Related words tab are hidden', !open.side && !open.lens && !open.panel && !open.search && !open.words && !open.chip && !open.reset && !open.hint && open.paragraphs === 0, open);
 check('visible controls: the example, floor down and up, Play. Nothing else', open.strip === 'tw-examples,tw-down,tw-floor,tw-up,tw-play', open.strip);
 check('Whole tower, Compare, the attention head and removing a head are in the More menu, which is closed', open.inMore === 'tw-whole,tw-compare,tw-head,tw-cut' && !open.moreShown, open);
 check('there is no legend box; things are labelled where they are, in plain words, without degrees', !openHints.legendBox && openHints.key === 'Brighter ball, thicker line = the word changed more on that floor' && !openHints.degrees && open.rulerKey === '● top guess changes', { openHints, rulerKey: open.rulerKey });
@@ -577,7 +577,7 @@ check('the button "Same word, two meanings" opens the bank example as two rows a
 
 // ------------------------------------------------------------ the old view stays reachable
 await page.click('#btn-more'); await sleep(150);
-check('"Space view", Fusion and Lens are in the More menu', await ev(() => !document.getElementById('more').hidden && [...document.querySelectorAll('#more > button')].map((b) => b.textContent).join() === 'Space view,Your text,Fusion,Lens,Tour'
+check('"Space view" and "Your text" are the other views in the More menu', await ev(() => !document.getElementById('more').hidden && [...document.querySelectorAll('#more > button')].map((b) => b.textContent).join() === 'Space view,Your text'
   && [...document.querySelectorAll('#more-tower button[id]')].map((b) => b.textContent).join() === 'Whole tower,Compare two sentences'));
 await page.click('#more [data-kind=space]'); await sleep(2200);
 const space = await ev(() => ({ kind: neuroscape.lab.kind, tower: neuroscape.lab.tower.scene.group.visible, tokens: neuroscape.lab.scene.group.visible, side: !document.getElementById('labside').hidden, ruler: document.getElementById('ruler').hidden,
@@ -641,7 +641,7 @@ await page.keyboard.press('p'); await sleep(400);
 // ------------------------------------------------------------ the two tabs
 await page.click('#tabs [data-mode=explore]'); await sleep(1300);
 const map = await ev(() => ({ mix: neuroscape.u.mix, lab: neuroscape.lab.active, tab: document.querySelector('#tabs .active').textContent, search: getComputedStyle(document.getElementById('search')).display !== 'none',
-  tools: getComputedStyle(document.getElementById('modes')).display !== 'none', ruler: document.getElementById('ruler').hidden, legend: document.getElementById('more-tower').hidden && document.getElementById('floor-key').hidden, cloud: neuroscape.cloud.mesh.visible }));
+  tools: getComputedStyle(document.getElementById('btn-reset')).display !== 'none', ruler: document.getElementById('ruler').hidden, legend: document.getElementById('more-tower').hidden && document.getElementById('floor-key').hidden, cloud: neuroscape.cloud.mesh.visible }));
 check('"Related words" tab: the map appears at once, the tower and its controls go', map.mix === 1 && !map.lab && map.tab === 'Related words' && map.search && map.tools && map.ruler && map.legend && map.cloud, map);
 await sleep(4200);
 await page.click('#tabs [data-mode=llm]'); await sleep(2600);

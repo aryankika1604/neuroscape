@@ -3,7 +3,6 @@
 
 const PLACE_NEIGHBOURS = 8;      // how many nearest neighbours decide where a new vector goes
 const PLACE_SHARPNESS = 4;       // higher = the best match counts for more of the position
-const TINY_ANGLE = 1e-5;         // two vectors closer than this (in radians) count as the same
 
 /** Scale a vector to length 1, in place. */
 export function normalize(vector) {
@@ -14,39 +13,7 @@ export function normalize(vector) {
   return vector;
 }
 
-/**
- * Dot product: multiply two vectors number by number and add up.
- * For two vectors of length 1 this is their cosine similarity (1 = same direction, 0 = unrelated).
- */
-export function dot(a, b) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
-}
-
-/**
- * Spherical interpolation between two unit vectors: the point a share `t` of the way from
- * `a` to `b` along the arc between them (t = 0 gives a, t = 1 gives b).
- * A straight-line mix would cut through the inside of the sphere and come out shorter than 1;
- * walking along the arc keeps the length at 1, like every stored vector.
- * With angle = the angle between a and b:
- *     result = sin((1 - t) * angle) / sin(angle) * a  +  sin(t * angle) / sin(angle) * b
- */
-export function slerp(a, b, t, out = new Float32Array(a.length)) {
-  const cosine = Math.min(1, Math.max(-1, dot(a, b)));
-  const angle = Math.acos(cosine);
-  if (angle < TINY_ANGLE) {
-    out.set(a);
-    return out;
-  }
-  const sinAngle = Math.sin(angle);
-  const weightA = Math.sin((1 - t) * angle) / sinAngle;
-  const weightB = Math.sin(t * angle) / sinAngle;
-  for (let i = 0; i < a.length; i++) out[i] = weightA * a[i] + weightB * b[i];
-  return out;
-}
-
-/** Bring a raw model output into the stored space: subtract the modality mean, renormalise. */
+/** Bring a raw model output into the stored space: subtract the average text vector, renormalise. */
 export function centre(raw, mean) {
   const centred = new Float32Array(raw.length);
   for (let i = 0; i < centred.length; i++) centred[i] = raw[i] - mean[i];
@@ -120,8 +87,7 @@ export class Space {
 
 /**
  * Position for a vector that was never part of the layout: a similarity-weighted
- * average of where its nearest neighbours sit. Works in any layout, so it is used
- * for new concepts, uploads and search probes.
+ * average of where its nearest neighbours sit. Used for a phrase typed by the viewer.
  *
  * `positions` is a flat x, y, z array (one of the layouts). Returns { pos: [x, y, z], neighbours }.
  */

@@ -6,48 +6,29 @@
 export const imageVertex = /* glsl */ `
 attribute vec3 iA, iB, iColor;
 attribute vec4 iTile;
-attribute float iKind, iState, iBirth, iId, iCat;
+attribute float iKind;
 
-uniform float uMix, uTime, uImgSize, uFocus, uHoverId, uCat, uImageFade;
+uniform float uMix, uImgSize, uFocus;
 
 varying vec2 vUv;
 varying vec2 vQuad;
 varying vec3 vColor;
 varying float vDim;
-varying float vUser;
 varying float vDepth;
-varying float vHot;
 
 void main() {
-  // not an image (or images are hidden): move the corner outside the visible volume, so nothing is drawn
-  bool isImage = iKind == 1.0 || iKind == 3.0;
-  if (!isImage || uImageFade < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // not a photo: move the corner outside the visible volume, so nothing is drawn
+  if (iKind != 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 
   // the same morph as the stars: a blend of the two layouts
   vec3 centre = mix(iA, iB, uMix);
   vec4 viewPosition = modelViewMatrix * vec4(centre, 1.0);
 
-  // size in world units, brightness (dim) and how strongly the frame is lit (hot);
-  // iState: 0 normal, 1 neighbour, 2 selected, 3 search hit
-  float size = uImgSize * uImageFade;
-  float dim = 1.0;
-  float hot = 0.0;
-  if (iState < 0.5) dim = mix(1.0, 0.1, uFocus);     // photos fade far back while a board is shown
-  if (uCat >= 0.0 && abs(iCat - uCat) > 0.5) dim *= 0.15;
-  if (iState > 0.5 && iState < 1.5) { size *= 1.6; hot = 0.6; }
-  if (iState > 1.5 && iState < 2.5) { size *= 2.0; hot = 1.0; }
-  if (iState > 2.5) { size *= 1.8; hot = 0.8; }
-  if (abs(iId - uHoverId) < 0.5) { size *= 1.35; dim = max(dim, 0.95); hot = max(hot, 0.7); }
-
-  // pop in with a small overshoot
-  // (born goes from 0 to 1 in the first second; the sine term adds a bump on the way)
-  float born = clamp((uTime - iBirth) / 1.0, 0.0, 1.0);
-  size *= born * (1.0 + 0.6 * sin(born * 3.14159) * (1.0 - born));
-
   // billboard: offset in view space, so the quad faces the camera
   // (in view space x is right and y is up on the screen; the projection that follows makes
-  // the square smaller with distance, so no size attenuation is needed here)
-  viewPosition.xy += position.xy * size;
+  // the square smaller with distance, so no size attenuation is needed here).
+  // uImgSize is the side of a photo in world units.
+  viewPosition.xy += position.xy * uImgSize;
   gl_Position = projectionMatrix * viewPosition;
 
   // iTile = left, bottom, width, height of this picture in the atlas; the 0.97 and 0.015
@@ -55,25 +36,20 @@ void main() {
   vUv = iTile.xy + (uv * 0.97 + 0.015) * iTile.zw;
   vQuad = position.xy * 2.0;        // -1..1 across the square
   vColor = iColor;
-  vDim = dim;
-  vUser = iKind == 3.0 ? 1.0 : 0.0;
+  vDim = mix(1.0, 0.1, uFocus);     // photos fade far back while a board is shown
   vDepth = -viewPosition.z;         // distance in front of the camera
-  vHot = hot;
 }
 `;
 
 // Fragment shader: a photo with rounded corners and a coloured frame.
 export const imageFragment = /* glsl */ `
 uniform sampler2D uAtlas;
-uniform sampler2D uUserAtlas;
 
 varying vec2 vUv;
 varying vec2 vQuad;
 varying vec3 vColor;
 varying float vDim;
-varying float vUser;
 varying float vDepth;
-varying float vHot;
 
 void main() {
   // rounded rectangle (signed distance), discard outside
@@ -83,12 +59,12 @@ void main() {
   float edgeDistance = length(max(fromCorner, 0.0)) + min(max(fromCorner.x, fromCorner.y), 0.0) - cornerRadius;
   if (edgeDistance > 0.0) discard;
 
-  vec3 texel = vUser > 0.5 ? texture2D(uUserAtlas, vUv).rgb : texture2D(uAtlas, vUv).rgb;
+  vec3 texel = texture2D(uAtlas, vUv).rgb;
   float frame = smoothstep(-0.11, -0.07, edgeDistance);      // 1 in a band just inside the edge
   // Photos are kept under the bloom threshold so they stay readable (bright backgrounds
   // would otherwise glow white), and fade with distance so the stars carry the overview.
   vec3 photo = min(texel * 0.62, vec3(0.5));
-  vec3 colour = mix(photo, vColor * (0.75 + 0.55 * vHot), frame);
+  vec3 colour = mix(photo, vColor * 0.75, frame);
   colour *= vDim * mix(1.0, 0.4, smoothstep(110.0, 420.0, vDepth));
   gl_FragColor = vec4(colour, 1.0);
 }

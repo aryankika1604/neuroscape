@@ -12,7 +12,6 @@ const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel']; // any of these means 
 const TRAIL_LENGTH = 5;                                   // the trail remembers this many words
 
 let firstLookTimer = null;                                // the waiting timer, or null when nothing is waiting
-let previousMode = state.mode;                            // the mode before the latest change
 let trail = [];                                           // item numbers of the last words chosen, oldest first
 
 /** Connect the line and the five words to the app. */
@@ -24,11 +23,9 @@ export function initWords(app) {
   showSection(section);
 
   bus.on('mode', (mode) => {
-    const cameFromLab = previousMode === 'llm';
-    previousMode = mode;
     showSection(section);
-    // the first look belongs to opening the tab, not to coming back from another tool of the map
-    if (mode === 'explore' && cameFromLab) startFirstLook(app);
+    // the first look starts every time the tab is opened
+    if (mode === 'explore') startFirstLook(app);
     else cancelFirstLook();
   });
   bus.on('select', (index) => {
@@ -122,9 +119,9 @@ function cancelFirstLook() {
   firstLookTimer = null;
 }
 
-/** The two seconds are over: choose the first word, unless something is on screen by now. */
+/** The two seconds are over: choose the first word, unless a word is chosen by now. */
 function endFirstLook(app) {
   firstLookTimer = null;
-  const nothingChosen = state.mode === 'explore' && state.selected < 0 && app.searchHits.length === 0;
+  const nothingChosen = state.mode === 'explore' && state.selected < 0;
   if (nothingChosen) chooseWord(app, START_WORDS[0]);
 }

@@ -15,6 +15,9 @@
 // The photos: under the board, up to three stored photos that match the word (similarity of
 // 0.2 or more), drawn as textured tiles in the 3D scene. No row when no photo passes.
 //
+// Old links: links written for the concept map that this tab replaced (Fusion, Lens, Layers,
+// UMAP/PCA, Honesty, the legend, the Tour) open the tab like a plain link, without errors.
+//
 // A typed phrase: any text typed into the search box becomes the middle of the board. The
 // CLIP model runs in the browser for it (this part of the test downloads the model, so it
 // needs the internet). Fly mode on the F key is checked here too.
@@ -38,6 +41,16 @@ const NEAR_ENOUGH = 0.01;         // world units: two distances this close count
 const TYPED_PHRASE = 'a sleepy dragon guarding a library';
 const TYPED_NOTE = 'computed in your browser';       // written beside a typed phrase (the app's own words)
 const MODEL_WAIT_MS = 180000;     // the model is downloaded the first time a phrase is typed
+// Links to things the concept map had and this tab does not have.
+const OLD_LINKS = [
+  '?fusion=doctor,robot&alpha=0.5&ride=1', '?lens=past,future', '?mode=fusion', '?mode=lens', '?mode=layers&layer=4',
+  '?layer=4', '?layout=pca&honesty=1', '?cat=animals', '?tour=1', '?mode=explore&nointro=1',
+];
+// Files the concept map read and this tab does not need (they stay in data/ for the pipeline and its checks).
+const FILES_NOT_NEEDED = ['layout_pca.f32', 'layers.f32', 'knn.u16', 'trust_umap.f32', 'trust_pca.f32'];
+// Controls that were removed from the page.
+const REMOVED_CONTROLS = ['#legend', '#modes', '#btn-upload', '#btn-tour', '#btn-honesty', '#btn-fly', '#drop', '#file',
+  '#more [data-mode=fusion]', '#more [data-mode=lens]', '[data-layout]'];
 
 const results = {};
 
@@ -400,6 +413,11 @@ page.on('console', (message) => {
   problems.push(`[error] ${message.text()} ${address}`);
 });
 page.on('pageerror', (error) => problems.push(`[pageerror] ${error.message}`));
+const dataFilesAsked = [];        // names of the files under data/ that the page has asked for
+page.on('request', (request) => {
+  const address = request.url();
+  if (address.includes('/data/')) dataFilesAsked.push(address.split('/').pop());
+});
 
 /** Open the page at `query` and wait until the app is there. */
 async function open(query) {
@@ -611,6 +629,45 @@ await sleep(AFTER_CHOICE_MS);
 const linked = await page.evaluate(lookAtPage);
 check('a link that names a word shows that word and is not replaced by the first word',
   linked.chosen === 'ocean' && linked.litChips.join() === 'ocean', linked);
+
+// ------------------------------------------------------------ what was removed
+const removed = await page.evaluate((selectors) => {
+  const stillThere = [];
+  for (const selector of selectors) {
+    if (document.querySelector(selector)) stillThere.push(selector);
+  }
+  const app = window.neuroscape;
+  const oldParts = ['planets', 'links', 'fusion', 'axis', 'userItems'];
+  const partsStillThere = [];
+  for (const name of oldParts) {
+    if (app[name] !== undefined) partsStillThere.push(name);
+  }
+  return { stillThere, partsStillThere, moreMenu: [...document.querySelectorAll('#more > button')].map((button) => button.textContent) };
+}, REMOVED_CONTROLS);
+check('Fusion, Lens, the Tour, Layers, UMAP/PCA, Honesty, Add image and the legend are gone from the page',
+  removed.stillThere.length === 0 && removed.partsStillThere.length === 0 && removed.moreMenu.join() === 'Space view,Your text', removed);
+let askedForOldFile = false;
+for (const name of FILES_NOT_NEEDED) {
+  if (dataFilesAsked.includes(name)) askedForOldFile = true;
+}
+check('the page no longer downloads the files only the removed views used',
+  !askedForOldFile && dataFilesAsked.includes('embeddings.f32') && dataFilesAsked.includes('layout_umap.f32'), [...new Set(dataFilesAsked)]);
+
+// ------------------------------------------------------------ old links
+const oldLinkProblems = [];
+for (const link of OLD_LINKS) {
+  const problemsBefore = problems.length;
+  await open(link);
+  await sleep(AFTER_CHOICE_MS);
+  const seen = await page.evaluate(lookAtPage);
+  const toastShown = await page.evaluate(() => !document.getElementById('toast').hidden);
+  const mode = await page.evaluate(() => window.neuroscape.state.mode);
+  const fine = problems.length === problemsBefore && !toastShown && mode === 'explore'
+    && seen.tab === 'Related words' && seen.line === THE_LINE && seen.chosen === START_WORDS[0];
+  if (!fine) oldLinkProblems.push({ link, toastShown, mode, tab: seen.tab, line: seen.line, chosen: seen.chosen, errors: problems.slice(problemsBefore) });
+}
+check('ten old links to removed views open Related words with the first look: no error, no error message',
+  oldLinkProblems.length === 0, oldLinkProblems);
 
 // ------------------------------------------------------------ Fly mode on the F key
 await page.keyboard.press('f');

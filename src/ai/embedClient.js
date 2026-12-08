@@ -1,7 +1,7 @@
-// The page's side of the embedding worker (embedWorker.js runs the CLIP model off the main
-// thread). Every request sent to the worker gets a number, and the answer comes back with
+// The page's side of the embedding worker (embedWorker.js runs the text half of the CLIP
+// model off the main thread). Every request sent to the worker gets a number, and the answer comes back with
 // the same number: that is how each promise finds its own answer. Returned vectors are
-// already moved into the stored space (modality mean removed, unit length).
+// already moved into the stored space (the average text vector removed, unit length).
 
 import { centre } from '../data/embeddings.js';
 
@@ -18,7 +18,7 @@ export class EmbedClient {
     this.worker = null;                           // created on first use, so the model is only downloaded if needed
     this.pending = new Map();                     // request number -> { resolve, reject } of its promise
     this.nextId = 1;
-    this.ready = { text: false, vision: false };  // which half of the model has answered at least once
+    this.ready = false;                           // true once the model has answered at least once
     this.cache = new Map();                       // phrase -> vector, so a phrase is only embedded once
   }
 
@@ -38,7 +38,7 @@ export class EmbedClient {
     if (data.type === 'progress') {
       let fraction = 0;
       if (data.total) fraction = data.loaded / data.total;
-      this.onStatus({ state: 'loading', part: data.part, fraction, bytes: data.total });
+      this.onStatus({ state: 'loading', fraction });
       return;
     }
     const request = this.pending.get(data.id);
@@ -56,41 +56,27 @@ export class EmbedClient {
   }
 
   /** Send one request to the worker. Returns a promise for its answer. */
-  _call(message, transfer = []) {
+  _call(message) {
     this._start();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ ...message, id }, transfer);
+      this.worker.postMessage({ ...message, id });
     });
   }
 
-  /** Embed a phrase with the text tower (same prompt templates as the offline pipeline). */
+  /** Turn a phrase into a vector (same prompt templates as the offline pipeline). */
   async text(query) {
     const key = query.trim().toLowerCase();
     if (this.cache.has(key)) return this.cache.get(key);
-    if (!this.ready.text) this.onStatus({ state: 'loading', part: 'text', fraction: 0 });
+    if (!this.ready) this.onStatus({ state: 'loading', fraction: 0 });
     try {
       const raw = await this._call({ type: 'text', query: query.trim(), templates: this.u.meta.templates });
-      this.ready.text = true;
+      this.ready = true;
       this.onStatus({ state: 'ready' });
       const vec = centre(raw, this.u.means.text);
       this.cache.set(key, vec);
       return vec;
-    } catch (err) {
-      this.onStatus({ state: 'error', message: err.message });
-      throw err;
-    }
-  }
-
-  /** Embed an image (File or Blob) with the vision tower. The image never leaves the browser. */
-  async image(blob) {
-    if (!this.ready.vision) this.onStatus({ state: 'loading', part: 'vision', fraction: 0 });
-    try {
-      const raw = await this._call({ type: 'image', blob });
-      this.ready.vision = true;
-      this.onStatus({ state: 'ready' });
-      return centre(raw, this.u.means.image);
     } catch (err) {
       this.onStatus({ state: 'error', message: err.message });
       throw err;

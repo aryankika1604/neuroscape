@@ -295,3 +295,15 @@ Every number below comes from running the real model; none is made up.
 - The backdrop turns because the camera moves; nothing was added to the shaders for it.
 - The backdrop does not react to the mouse while a word is chosen (that was done in step 3).
 - The test file `e2e_words.mjs` now has 32 checks. It measures the angle of the camera around the board before and after a key press.
+
+## Related words, step 6: what was removed
+
+- Removed from the page: Fusion and its ride, Lens, the Layers slider, the Tour, the sun and planets, the pulsing connection tubes, the UMAP/PCA and Honesty buttons, Add image, saved additions, the legend, the side panel of the map, the Explore/Layers buttons and double-click travel.
+- The Related words tab now has: the search box, the five words, the board, the photo row, the trail, and a Reset button. Fly mode is still on the F key and in the help sheet, with no button.
+- Typing still works. A phrase that is not a stored word is turned into a vector by the CLIP model running in the browser, and becomes the middle of the board. Its 8 words are the stored words most similar to that vector. The middle label says "computed in your browser". Nothing is saved: after a reload the phrase is gone.
+- One thing to know: for a typed phrase the percentages come from a vector made in the browser, not from a stored one. The pipeline checker (`validate.py`) cannot check those; the browser test works them out again from the same vector.
+- Six files were deleted (`fusionPath.js`, `planets.js`, `connections.js`, `tour.js`, `panel.js`, `context.js`), and the code that only they used was cut from the other files. The browser no longer downloads five data files it does not need (the PCA map, the per-layer maps, the neighbour table and the two trust files). They stay in `data/` because the pipeline and its checks still use them.
+- No course topic disappeared. Lighting, generated tubes, the pulse shader and the timeline ride all still live in the LLM Lab. The pulses and the planet shader are now only seen in the Lab's Space view (More menu); the tower draws its tubes without pulses.
+- Some techniques are gone even though their topic stays: blending two word vectors along an arc (slerp), a camera that follows a curved path, turning nearby stars into lit spheres, colouring stars by how well the map keeps their neighbours, the blend between two layers, and the canvas texture for uploaded images.
+- Old links (`?fusion=`, `?lens=`, `?mode=layers`, `?layout=pca&honesty=1`, `?cat=`, `?tour=1` and so on) open the Related words tab like a plain link. They do not throw errors or show an error message.
+- The test file `e2e_words.mjs` now has 41 checks. New ones: the typed phrase, Fly on F, the smaller `?lite` model, the removed controls, the files no longer downloaded, and ten old links.

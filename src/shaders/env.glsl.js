@@ -65,7 +65,6 @@ void main() {
 export const nebulaVertex = /* glsl */ `
 attribute vec3 aCentre, aColor;
 attribute vec2 aSizeSeed;
-uniform float uFade;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vSeed;
@@ -80,7 +79,7 @@ void main() {
   vSeed = aSizeSeed.y;
   // fade out when the camera is inside the cloud so it never whites out the view
   // (-viewPosition.z is the distance in front of the camera)
-  vFade = uFade * smoothstep(aSizeSeed.x * 0.25, aSizeSeed.x * 1.1, -viewPosition.z);
+  vFade = smoothstep(aSizeSeed.x * 0.25, aSizeSeed.x * 1.1, -viewPosition.z);
 }
 `;
 

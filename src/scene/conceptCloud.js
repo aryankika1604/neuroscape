@@ -21,8 +21,6 @@ export class ConceptCloud {
     geometry.setAttribute('aSeed', universe.attribute('seed'));
     geometry.setAttribute('aBirth', universe.attribute('birth'));
     geometry.setAttribute('aId', universe.attribute('id'));
-    geometry.setAttribute('aCat', universe.attribute('cat'));
-    geometry.setAttribute('aTrust', universe.attribute('trust'));
     this.geometry = geometry;
 
     // Additive blending: where stars overlap their light adds up, like glowing dots.

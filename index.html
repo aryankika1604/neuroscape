@@ -9,7 +9,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NeuroScape</title>
-  <meta name="description" content="Look inside AI models: a language model as a tower of layers, and a map of how CLIP organises concepts and images.">
+  <meta name="description" content="Look inside AI models: a language model as a tower of layers, and the words that CLIP finds related to a word you pick.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090e1a'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2378e5d7'/%3E%3Ccircle cx='7' cy='9' r='2' fill='%23b4a2ff'/%3E%3Ccircle cx='25' cy='22' r='2.5' fill='%23ffb879'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
@@ -41,8 +41,8 @@
       <div id="suggest" hidden></div>
     </div>
     <div class="top-actions">
-      <span id="model-chip" class="chip map-only" title="The CLIP text model (about 127 MB) is downloaded once, the first time you run a semantic search, and then cached by your browser. Add ?lite to the address for a 64 MB version that is less exact.">AI model: not loaded</span>
-      <button id="btn-upload" class="map-only" title="Add your own image to the map">Add image</button>
+      <span id="model-chip" class="chip map-only" title="Only needed for a phrase that is not a stored word. The CLIP text model (about 127 MB) is downloaded once, the first time you type such a phrase, and then cached by your browser. Add ?lite to the address for a 64 MB version that is less exact.">AI model: not loaded</span>
+      <button id="btn-reset" class="map-only" title="Clear the word and go back to the whole map (R)">Reset</button>
       <div id="more-wrap">
         <button id="btn-more" aria-haspopup="true" aria-expanded="false" title="More ways to look at this example, and other views">More</button>
         <div id="more" role="menu" hidden>
@@ -50,14 +50,10 @@
           <div class="more-head">Other views</div>
           <button data-kind="space" role="menuitem" title="LLM Lab, the earlier view: tokens placed by a 3D projection of their states">Space view</button>
           <button id="more-text" role="menuitem" title="Run the model on a sentence you type">Your text</button>
-          <button data-mode="fusion" role="menuitem" title="Concept map: blend two concepts and ride the path between them">Fusion</button>
-          <button data-mode="lens" role="menuitem" title="Concept map: sort everything along an axis you choose">Lens</button>
-          <button id="btn-tour" role="menuitem" title="A guided tour of the whole project">Tour</button>
         </div>
       </div>
       <button id="btn-present" title="Hide the controls and go full screen (P)">Present</button>
       <button id="btn-help" title="What everything means, controls and credits" aria-label="Help">?</button>
-      <input id="file" type="file" accept="image/*" hidden>
     </div>
   </header>
 
@@ -67,28 +63,13 @@
     <nav id="words-trail" aria-label="The words you came from" hidden></nav>
   </section>
 
+  <!-- the drawer of the LLM Lab (details of a clicked word) -->
   <aside id="panel" hidden></aside>
 
-  <nav id="legend" aria-label="Categories"></nav>
-
   <footer id="dock">
+    <!-- the control bar of the LLM Lab -->
     <div id="context" hidden></div>
-    <div id="modes" class="map-only" role="toolbar" aria-label="Concept map tools">
-      <div class="group">
-        <button data-mode="explore" title="Select a concept to light up its true neighbours">Explore</button>
-        <button data-mode="layers" title="The same words after each of the model's 12 layers">Layers</button>
-      </div>
-      <div class="group" title="How 512 dimensions are flattened to 3">
-        <button data-layout="umap" class="active">UMAP</button>
-        <button data-layout="pca">PCA</button>
-      </div>
-      <div class="group">
-        <button id="btn-honesty" title="Colour every point by how faithfully the 3D map keeps its true neighbours (H)">Honesty</button>
-        <button id="btn-fly" title="Fly with W A S D (F)">Fly</button>
-        <button id="btn-reset" title="Reset the camera (R)">Reset</button>
-      </div>
-    </div>
-    <div id="hint" class="map-only">Drag to orbit · scroll to zoom · click a star · double-click to travel</div>
+    <div id="hint" class="map-only">Click a word to make it the middle · drag to turn · scroll to zoom · Esc clears the word</div>
   </footer>
 
   <aside id="labside" hidden></aside>
@@ -97,7 +78,6 @@
   <div id="question" role="heading" aria-level="2" hidden></div>
   <div id="caption" hidden></div>
   <div id="toast" role="status" aria-live="polite" hidden></div>
-  <div id="drop" hidden><div>Drop an image to place it in the map</div></div>
 
   <div id="help" hidden>
     <div class="sheet">
@@ -133,22 +113,26 @@
             <li><kbd>C</kbd> compare, <kbd>[</kbd> <kbd>]</kbd> attention head</li>
             <li><kbd>click</kbd> an amber line, then <kbd>Delete</kbd>: remove that head</li>
             <li><kbd>P</kbd> hide controls and go full screen, <kbd>Esc</kbd> back</li>
-            <li><b>More</b>: four more examples, the whole tower, a second sentence to compare, one attention head, and runs with a head removed.</li>
+            <li><b>More</b>: four more examples, the whole tower, a second sentence to compare, one attention head, runs with a head removed, and the Lab’s earlier Space view.</li>
           </ul>
         </div>
         <div>
-          <h3>Concept map</h3>
+          <h3>Related words</h3>
           <ul>
-            <li>Every star is a word and every picture a photo, placed by the CLIP model. Related things sit close.</li>
-            <li><kbd>drag</kbd> orbit, <kbd>scroll</kbd> zoom, <kbd>click</kbd> select, <kbd>double-click</kbd> travel</li>
-            <li><kbd>/</kbd> search, <kbd>F</kbd> fly, <kbd>H</kbd> honesty, <kbd>B</kbd> bloom, <kbd>R</kbd> reset</li>
-            <li><b>Honesty</b> shows where the 3D map misplaces things: similarity is always measured in all 512 dimensions.</li>
-            <li><b>More</b>: Fusion, Lens, a guided Tour, and the Lab’s earlier Space view.</li>
+            <li>Pick a word. It goes to the middle, and the 8 words the CLIP model finds most similar go around it.</li>
+            <li><b>Distance from the middle</b> is the measurement: the closer a word, the more similar. The rings mark 80%, 60%, 40%, 20% and 0%. The direction a word lies in means nothing.</li>
+            <li><b>The percentage</b> is the cosine similarity of the two stored vectors (512 numbers each), not a distance on the map.</li>
+            <li><b>Photos the AI matches</b>: up to three stored photos that match the word. They are not on the board, because words and photos are not on the same scale. Point at one for its credit.</li>
+            <li>The dim map behind the board is only a backdrop.</li>
+            <li><kbd>click</kbd> one of the 8 words to walk to it; the trail at the top goes back</li>
+            <li><kbd>/</kbd> search, <kbd>Esc</kbd> clear the word, <kbd>R</kbd> reset, <kbd>B</kbd> bloom</li>
+            <li><kbd>F</kbd> fly mode: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, <kbd>Q</kbd> <kbd>E</kbd> down and up, <kbd>drag</kbd> look, <kbd>Shift</kbd> faster</li>
+            <li>Any phrase can be typed into the search box. For a phrase that is not a stored word, the model runs in your browser; nothing is sent anywhere and nothing is saved.</li>
           </ul>
         </div>
       </div>
       <h3>Credits</h3>
-      <p class="small">Rendering: <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT). LLM Lab model: <a href="https://huggingface.co/Qwen/Qwen3-0.6B-Base" target="_blank" rel="noopener">Qwen3-0.6B-Base</a> (Apache-2.0), run offline with PyTorch. Concept map model: <a href="https://github.com/openai/CLIP" target="_blank" rel="noopener">OpenAI CLIP ViT-B/32</a> (MIT), run in your browser with <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">transformers.js</a> (Apache-2.0). Images: CC0 works from Wikimedia Commons; select a picture to see its author and source. Full credits, including the use of AI tools: <a href="ATTRIBUTION.md" target="_blank" rel="noopener">ATTRIBUTION.md</a>. <a href="proposal/" target="_blank" rel="noopener">Original proposal</a>.</p>
+      <p class="small">Rendering: <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT). LLM Lab model: <a href="https://huggingface.co/Qwen/Qwen3-0.6B-Base" target="_blank" rel="noopener">Qwen3-0.6B-Base</a> (Apache-2.0), run offline with PyTorch. Related words model: <a href="https://github.com/openai/CLIP" target="_blank" rel="noopener">OpenAI CLIP ViT-B/32</a> (MIT), run offline with PyTorch and, for typed phrases, in your browser with <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">transformers.js</a> (Apache-2.0). Images: CC0 works from Wikimedia Commons; point at a photo under the board to see its author and source. Full credits, including the use of AI tools: <a href="ATTRIBUTION.md" target="_blank" rel="noopener">ATTRIBUTION.md</a>. <a href="proposal/" target="_blank" rel="noopener">Original proposal</a>.</p>
     </div>
   </div>
 

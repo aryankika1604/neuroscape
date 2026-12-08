@@ -39,8 +39,8 @@ async function fetchCredits(meta) {
 }
 
 /**
- * Download everything the concept map needs. `onProgress` is called with a number from 0 to 1
- * each time one more file has arrived. Returns { meta, emb, means, umap, pca, layers, knn, trustUmap, trustPca, credits }.
+ * Download everything the Related words tab needs. `onProgress` is called with a number from 0 to 1
+ * each time one more file has arrived. Returns { meta, emb, means, umap, credits }.
  */
 export async function loadUniverse(onProgress = () => {}) {
   // universe.json says how to read all the other files, so it comes first.
@@ -53,11 +53,6 @@ export async function loadUniverse(onProgress = () => {}) {
     emb: fetchNumbers('embeddings.f32', Float32Array),
     means: fetchNumbers('means.f32', Float32Array),
     umap: fetchNumbers('layout_umap.f32', Float32Array),
-    pca: fetchNumbers('layout_pca.f32', Float32Array),
-    layers: fetchNumbers('layers.f32', Float32Array),
-    knn: fetchNumbers('knn.u16', Uint16Array),
-    trustUmap: fetchNumbers('trust_umap.f32', Float32Array),
-    trustPca: fetchNumbers('trust_pca.f32', Float32Array),
     credits: fetchCredits(meta),
   };
   const names = Object.keys(downloads);
@@ -73,8 +68,8 @@ export async function loadUniverse(onProgress = () => {}) {
   await Promise.all(names.map(collect));
 
   // The files must have the sizes that universe.json promises.
-  const { count, dim, nText, nLayers } = meta;
+  const { count, dim } = meta;
   if (data.emb.length !== count * dim) throw new Error('embeddings.f32 does not match universe.json');
-  if (data.layers.length !== nLayers * nText * 3) throw new Error('layers.f32 does not match universe.json');
+  if (data.umap.length !== count * 3) throw new Error('layout_umap.f32 does not match universe.json');
   return data;
 }

@@ -38,7 +38,7 @@ await page.click('#more [data-kind=space]');
 await sleep(2200);
 const entered = await ev(() => ({
   active: neuroscape.lab.active, n: neuroscape.lab.trace.N, L: neuroscape.lab.trace.L, H: neuroscape.lab.trace.H,
-  universeHidden: !neuroscape.cloud.mesh.visible && !neuroscape.images.mesh.visible && document.getElementById('legend').hidden,
+  universeHidden: !neuroscape.cloud.mesh.visible && !neuroscape.images.mesh.visible,
   side: !document.getElementById('labside').hidden, panel: !document.getElementById('panel').hidden,
   selected: neuroscape.lab.trace.tokens[neuroscape.lab.scene.selected]?.text, model: neuroscape.lab.trace.meta.model,
   server: !!neuroscape.lab.server,
@@ -205,20 +205,20 @@ await sleep(500);
 const cut = await ev(() => ({ s: neuroscape.lab.trace.meta.sentences[0], shown: document.querySelector('#labside .sentences').textContent }));
 check('long sentences are cut to the limit and labelled', cut.s.truncated === true && cut.s.tokens.length === 24 && cut.shown.includes('cut to the first 24 tokens') && !cut.s.text.includes('twenty-five'), { n: cut.s.tokens.length, t: cut.s.truncated, shown: cut.shown.slice(-60) });
 
-// ---- anything that acts on the concept map leaves the lab first (the search box itself is hidden in the lab)
+// ---- anything that acts on the Related words tab leaves the lab first (the search box itself is hidden in the lab)
 await ev(() => neuroscape.select(neuroscape.u.find('volcano'))); await sleep(3000);
-const out = await ev(() => ({ active: neuroscape.lab.active, mode: document.querySelector('#modes [data-mode].active').dataset.mode, title: neuroscape.u.labels[neuroscape.state.selected],
+const out = await ev(() => ({ active: neuroscape.lab.active, mode: document.querySelector('#tabs [data-mode].active').dataset.mode, title: neuroscape.u.labels[neuroscape.state.selected],
   cloud: neuroscape.cloud.mesh.visible, tokens: neuroscape.lab.scene.group.visible, tags: neuroscape.labels.groups.tags.length }));
-check('acting on the concept map from inside the lab returns to the map', !out.active && out.mode === 'explore' && out.title === 'volcano' && out.cloud && !out.tokens && out.tags === 0, out);
+check('choosing a word from inside the lab opens the Related words tab', !out.active && out.mode === 'explore' && out.title === 'volcano' && out.cloud && !out.tokens && out.tags === 0, out);
 await page.click('[data-mode=llm]'); await sleep(2400);
 
 // ---- leaving restores the universe
 await page.click('[data-mode=explore]'); await sleep(2600);
-const back = await ev(() => ({ lab: neuroscape.lab.active, cloud: neuroscape.cloud.mesh.visible, legend: !document.getElementById('legend').hidden, side: document.getElementById('labside').hidden,
+const back = await ev(() => ({ lab: neuroscape.lab.active, cloud: neuroscape.cloud.mesh.visible, photos: neuroscape.images.mesh.visible, side: document.getElementById('labside').hidden,
   group: neuroscape.lab.scene.group.visible, ctx: document.getElementById('context').hidden }));
-check('leaving the lab restores the universe', !back.lab && back.cloud && back.legend && back.side && !back.group && back.ctx, back);
+check('leaving the lab restores the map', !back.lab && back.cloud && back.photos && back.side && !back.group && back.ctx, back);
 await ev(() => neuroscape.select(neuroscape.u.find('dog'))); await sleep(400);
-check('explore still works afterwards', await ev(() => neuroscape.u.labels[neuroscape.state.selected] === 'dog' && neuroscape.state.neighbours.length === 8));
+check('choosing a word still works afterwards', await ev(() => neuroscape.u.labels[neuroscape.state.selected] === 'dog' && neuroscape.state.neighbours.length === 8));
 await page.click('[data-mode=llm]'); await sleep(2400);
 check('re-entering keeps the last trace, and the tab opens the tower', await ev(() => neuroscape.lab.active && neuroscape.lab.trace.meta.title === 'Your text' && neuroscape.lab.kind === 'tower' && document.getElementById('labside').hidden));
 

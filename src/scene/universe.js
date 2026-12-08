@@ -4,27 +4,25 @@
 //     position on screen = mix(a, b, mix)
 //
 // `a` and `b` are uploaded to the GPU as two vertex attributes; `cur` is the same
-// blend kept on the CPU for picking, labels and generated geometry.
+// blend kept on the CPU for picking and labels.
 
 import * as THREE from 'three';
 import { Space, place } from '../data/embeddings.js';
 import { easeInOut } from '../core/state.js';
 
-export const KIND = { TEXT: 0, IMAGE: 1, USER_TEXT: 2, USER_IMAGE: 3 };
-export const STATE = { NORMAL: 0, NEIGHBOUR: 1, SELECTED: 2, HIT: 3 };
+export const KIND = { TEXT: 0, IMAGE: 1, USER_TEXT: 2 };     // a stored word, a stored photo, a phrase typed by the viewer
+export const STATE = { NORMAL: 0, NEIGHBOUR: 1, SELECTED: 2 };
 
-export const USER_ATLAS = { size: 1024, tile: 128, cols: 8 };
-
-const EXTRA_ITEMS = 192;             // room for this many concepts and images added by the user
+const EXTRA_ITEMS = 192;             // room for this many phrases typed by the viewer
 const NOT_BORN = -100;               // "birth time" of items that were there from the start
-const MIN_IMAGE_SIMILARITY = 0.2;    // images less similar than this are not listed as neighbours
+const MIN_IMAGE_SIMILARITY = 0.2;    // photos less similar than this are not shown as a match
 const NEW_ITEM_ANCHOR = 0.25;        // how far a new item may move away from its best match (see place())
 const NEW_ITEM_JITTER = 3.5;         // a new item is shifted by up to half of this, so it never sits exactly on another
 const CATEGORY_VOTERS = 5;           // a new item takes the category of its 5 most similar concepts
 
-/** True for photographs: the curated ones and the ones the user dropped in. */
+/** True for photographs. */
 export function isImageKind(kind) {
-  return kind === KIND.IMAGE || kind === KIND.USER_IMAGE;
+  return kind === KIND.IMAGE;
 }
 
 export class Universe {
@@ -49,7 +47,8 @@ export class Universe {
     // The average vector of all texts and of all images (a new vector has its average subtracted).
     this.means = { text: data.means.subarray(0, meta.dim), image: data.means.subarray(meta.dim, 2 * meta.dim) };
 
-    this._loadLayouts(data);
+    // The map: where every item sits in 3D (made by UMAP in the pipeline), with room for typed phrases.
+    this.layouts = { umap: padded(data.umap, this.capacity, 3) };
     this._createItemArrays();
     this._fillItemArrays();
 
@@ -58,28 +57,11 @@ export class Universe {
     this.moved = true;       // true on frames where `cur` changed
     this.stamp = 0;          // increments whenever `cur` changes
     this._anim = null;
-    this.target = this.layouts.umap;
-    this.a.set(this.target);
-    this.b.set(this.target);
-    this.cur.set(this.target);
+    this.a.set(this.layouts.umap);
+    this.b.set(this.layouts.umap);
+    this.cur.set(this.layouts.umap);
     this._centroids = null;
     this._centroidStamp = -1;
-  }
-
-  /** Copy the layouts and trust scores into arrays that also have room for added items. */
-  _loadLayouts(data) {
-    const meta = this.meta;
-    const capacity = this.capacity;
-    this.trustBy = { umap: padded(data.trustUmap, capacity, 1), pca: padded(data.trustPca, capacity, 1) };
-    this.layouts = { umap: padded(data.umap, capacity, 3), pca: padded(data.pca, capacity, 3) };
-    // One layout per text-encoder layer. Items that are not text keep their UMAP position.
-    this.layerLayouts = [];
-    const numbersPerLayer = meta.nText * 3;
-    for (let layer = 0; layer < meta.nLayers; layer++) {
-      const layout = new Float32Array(this.layouts.umap);
-      layout.set(data.layers.subarray(layer * numbersPerLayer, (layer + 1) * numbersPerLayer));
-      this.layerLayouts.push(layout);
-    }
   }
 
   /** Make the per-item arrays that are shared with the GPU. */
@@ -95,8 +77,6 @@ export class Universe {
       seed: [new Float32Array(capacity), 1],              // a random number per item, for twinkle and drift
       birth: [new Float32Array(capacity).fill(NOT_BORN), 1],   // time the item was added
       id: [new Float32Array(capacity), 1],                // the item's own index
-      cat: [new Float32Array(capacity), 1],               // category index
-      trust: [new Float32Array(capacity), 1],             // how well the 3D map keeps its true neighbours
       tile: [new Float32Array(capacity * 4), 4],          // where an image's picture is in the atlas
     };
     // name -> the GPU attributes made from that array (see attribute())
@@ -111,8 +91,6 @@ export class Universe {
     this.seed = this._arrays.seed[0];
     this.birth = this._arrays.birth[0];
     this.id = this._arrays.id[0];
-    this.cat = this._arrays.cat[0];
-    this.trust = this._arrays.trust[0];
     this.tile = this._arrays.tile[0];
     this.cur = new Float32Array(capacity * 3);            // where every item is right now (CPU only)
   }
@@ -127,7 +105,6 @@ export class Universe {
       // a repeatable "random" number between 0 and 1 for each item
       this.seed[i] = fract(Math.sin(i * 12.9898) * 43758.5453);
       this.id[i] = i;
-      this.cat[i] = this.cats[i];
       if (i >= this.nText && atlas) {
         // images come after the texts; picture number j is in column `column`, row `row` of the atlas grid
         const j = i - this.nText;
@@ -137,8 +114,6 @@ export class Universe {
         this.tile.set([column / atlas.cols, 1 - (row + 1) / atlas.rows, 1 / atlas.cols, 1 / atlas.rows], i * 4);
       }
     }
-    this.trustLayout = 'umap';
-    this.trust.set(this.trustBy.umap);
   }
 
   /** Create a GPU attribute over one of the shared arrays. */
@@ -165,35 +140,14 @@ export class Universe {
   morphTo(target, duration = 1.8, ease = easeInOut) {
     this.a.set(this.cur);
     this.b.set(target);
-    this.target = target;
     this.mix = 0;
     this._anim = { t: 0, duration, ease };
     this.touch('a', 'b');
   }
 
-  /** Show an exact blend of two layouts (used by the layer slider while scrubbing). */
-  setBlend(layoutA, layoutB, fraction) {
-    // the two layouts are only uploaded again when they are not the ones already there
-    if (this._blendA !== layoutA || this._blendB !== layoutB || this._anim) {
-      this.a.set(layoutA);
-      this.b.set(layoutB);
-      this._blendA = layoutA;
-      this._blendB = layoutB;
-      this._anim = null;
-      this.touch('a', 'b');
-    }
-    this.target = fraction < 0.5 ? layoutA : layoutB;
-    this.mix = fraction;
-    this._recompute();
-  }
-
-  get animating() { return this._anim !== null; }
-
   /** Called every frame: move a running morph forward by `dt` seconds. */
   update(dt) {
     if (!this._anim) return;
-    this._blendA = null;
-    this._blendB = null;
     const anim = this._anim;
     anim.t = Math.min(1, anim.t + dt / anim.duration);
     this.mix = anim.ease(anim.t);
@@ -254,48 +208,20 @@ export class Universe {
   // ---------------------------------------------------------- similarity
 
   /**
-   * Nearest items to a vector in the full embedding space (never from 3D distance).
-   * Text and images are ranked separately: within one modality similarities are
-   * directly comparable, across modalities they sit on a lower scale, so a single
-   * ranking would bury one kind under the other. `rel` is the similarity rescaled
-   * to 0..1 within its own group, for drawing.
-   * Returns [{ i, s, rel, image }]: first the texts, then the images.
+   * The k most similar items of one kind (photos or words), most similar first, as { i, s }.
+   * Similarity is always measured on the full vectors, never from distance on the map.
+   * Items for which skip(index) is true are left out.
    */
-  nearest(vec, { kText = 9, kImage = 3, skip } = {}) {
-    const texts = this._rank(vec, kText, false, skip);
-    const images = this._rank(vec, kImage, true, skip);
-    return [...texts, ...images];
-  }
-
-  /** The k most similar items of one kind (images or texts), without the ones `skip` names. */
   _rank(vec, k, wantImage, skip) {
-    if (!k) return [];
     const kind = this.kind;
     // true for the items that must not be in the list
     function leaveOut(j) {
-      if (skip && skip(j)) return true;
+      if (skip(j)) return true;
       return isImageKind(kind[j]) !== wantImage;
     }
-    let list = this.space.topK(vec, k, leaveOut);
-    // there is not a picture of everything: drop images that are not actually close
-    if (wantImage) list = list.filter((item) => item.s >= MIN_IMAGE_SIMILARITY);
-    if (!list.length) return list;
-
-    let lowest = Infinity;
-    let highest = -Infinity;
-    for (const item of list) {
-      lowest = Math.min(lowest, item.s);
-      highest = Math.max(highest, item.s);
-    }
-    for (const item of list) {
-      if (highest > lowest) item.rel = (item.s - lowest) / (highest - lowest);
-      else item.rel = 1;
-      item.image = wantImage;
-    }
-    return list;
+    return this.space.topK(vec, k, leaveOut);
   }
 
-  /** The true neighbours of item i (the item itself is left out). */
   /**
    * The `count` stored words most similar to `vec`, most similar first, as { i, s }
    * (item index and cosine similarity). Only the words from the data files are looked at:
@@ -320,19 +246,12 @@ export class Universe {
     function skip(j) {
       return j >= storedCount;
     }
-    return this._rank(vec, count, true, skip);
-  }
-
-  neighbours(i, options = {}) {
-    return this.nearest(this.space.vec(i), { ...options, skip: (j) => j === i });
-  }
-
-  /** Show the trust scores of another layout ('umap' or 'pca') in the honesty view. */
-  setTrustLayout(name) {
-    if (!this.trustBy[name] || this.trustLayout === name) return;
-    this.trustLayout = name;
-    this.trust.set(this.trustBy[name]);
-    this.touch('trust');
+    const best = this._rank(vec, count, true, skip);
+    const matches = [];
+    for (const photo of best) {
+      if (photo.s >= MIN_IMAGE_SIMILARITY) matches.push(photo);
+    }
+    return matches;
   }
 
   // ------------------------------------------------------------ states
@@ -346,61 +265,41 @@ export class Universe {
 
   // ------------------------------------------------------------- growth
 
-  /** Add a new item whose vector is already centred + normalised. Returns its index. */
-  add({ label, vec, kind, tile, now, extraLayouts = [] }) {
+  /**
+   * Add a phrase typed by the viewer. `vec` is its vector, already centred and of length 1;
+   * `now` is the time of the frame loop, so the new star can pop in. Returns its item number.
+   */
+  addPhrase(label, vec, now) {
     const i = this.space.add(vec);
-    const nearest = this._placeInLayouts(i, vec, extraLayouts);
-    const category = this._voteCategory(nearest);
+    // The map was built from the stored words, so the phrase is placed among the stored words
+    // most similar to it (see place() in data/embeddings.js), a little off so it never sits on one.
+    const storedWords = this.nText;
+    function notAStoredWord(j) {
+      return j >= storedWords;
+    }
+    const { pos, neighbours } = place(this.space, vec, this.layouts.umap, { skip: notAStoredWord, anchor: NEW_ITEM_ANCHOR });
+    const position = [pos[0] + jitter(), pos[1] + jitter(), pos[2] + jitter()];
+    this.layouts.umap.set(position, i * 3);
+    const category = this._voteCategory(neighbours);
 
     this.count = this.space.count;
     this.labels[i] = label;
     this.cats[i] = category;
-    this.cat[i] = category;
-    this.kind[i] = kind;
+    this.kind[i] = KIND.USER_TEXT;
     this.id[i] = i;
     this.seed[i] = Math.random();
     this.birth[i] = now;
     const rgb = this.categories[category].rgb;
     this.color.set([rgb.r, rgb.g, rgb.b], i * 3);
-    if (tile) this.tile.set(tile, i * 4);
-    this.trust[i] = this.trustBy[this.trustLayout][i];
 
-    // the new item appears where the layout on screen puts it, without an animation
-    const position = this.target.subarray(i * 3, i * 3 + 3);
+    // the new star appears at its place at once, without an animation
     this.a.set(position, i * 3);
     this.b.set(position, i * 3);
     this.cur.set(position, i * 3);
+    this.touch('a', 'b', 'color', 'kind', 'seed', 'birth', 'id');
     this.stamp++;
     this.moved = true;
-    this.touch('a', 'b', 'color', 'kind', 'state', 'seed', 'birth', 'id', 'cat', 'trust', 'tile');
     return i;
-  }
-
-  /**
-   * Give new item i a position in every layout and a trust score in the two main ones.
-   * Returns its nearest concepts (the ones that placed it).
-   */
-  _placeInLayouts(i, vec, extraLayouts) {
-    // Layouts are built from text concepts and images are projected into them (pipeline/build.py),
-    // so a new item of either kind is placed among its nearest *text* concepts that were there before it.
-    const kind = this.kind;
-    // true for the items that must not place the new one: images, the new item itself and anything newer
-    function notAnOlderConcept(j) {
-      return j >= i || isImageKind(kind[j]);
-    }
-
-    let nearest = null;
-    for (const name of ['umap', 'pca']) {
-      const layout = this.layouts[name];
-      const { pos, neighbours } = place(this.space, vec, layout, { skip: notAnOlderConcept, anchor: NEW_ITEM_ANCHOR });
-      if (nearest === null) nearest = neighbours;
-      layout.set([pos[0] + jitter(), pos[1] + jitter(), pos[2] + jitter()], i * 3);
-      this.trustBy[name][i] = this._trustOf(i, layout, neighbours);
-    }
-    // in the per-layer layouts and the lens layout it simply sits at its UMAP position
-    const umapPosition = this.layouts.umap.subarray(i * 3, i * 3 + 3);
-    for (const layout of [...this.layerLayouts, ...extraLayouts]) layout.set(umapPosition, i * 3);
-    return nearest;
   }
 
   /** Inherit the category of the most similar existing concepts (weighted majority of the top 5). */
@@ -419,34 +318,6 @@ export class Universe {
       }
     }
     return winner;
-  }
-
-  /** Share of the true neighbours that are also among the k nearest in this 3D layout. */
-  _trustOf(i, layout, trueNeighbours) {
-    const k = trueNeighbours.length;
-    const x = layout[i * 3];
-    const y = layout[i * 3 + 1];
-    const z = layout[i * 3 + 2];
-    // distance in 3D from item i to every older item, nearest first
-    const distances = [];
-    for (let j = 0; j < i; j++) {
-      const distance = Math.hypot(layout[j * 3] - x, layout[j * 3 + 1] - y, layout[j * 3 + 2] - z);
-      distances.push({ distance, index: j });
-    }
-    distances.sort((first, second) => first.distance - second.distance);
-    const nearIn3d = new Set();
-    for (const entry of distances.slice(0, k)) nearIn3d.add(entry.index);
-
-    let kept = 0;
-    for (const neighbour of trueNeighbours) {
-      if (nearIn3d.has(neighbour.i)) kept += 1;
-    }
-    return kept / k;
-  }
-
-  /** How well the current 3D layout keeps item i's true neighbours close (0..1). */
-  trustOf(i) {
-    return this.trustBy[this.trustLayout][i];
   }
 
   /** Index of the text item with this label (upper and lower case count as the same), or -1. */

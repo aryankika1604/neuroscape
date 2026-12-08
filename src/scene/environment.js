@@ -7,7 +7,6 @@ import {
 
 const NEBULA_MIN_SIZE = 30;          // a nebula is at least this wide (world units)...
 const NEBULA_SIZE_FACTOR = 3.4;      // ...and otherwise this many times the spread of its category
-const NEBULA_FADE_SPEED = 3;         // how quickly the nebulae follow a change of brightness
 const RING_COUNT = 4;                // shockwaves that can be on screen at once
 const RING_SECONDS = 1.8;            // lifetime of one shockwave
 const RING_START_RADIUS = 2;
@@ -24,8 +23,6 @@ export class Environment {
     this._createNebulae(universe, quad);
     this._createRings(quad);
 
-    this.nebulaFade = 1;         // brightness of the nebulae now...
-    this.nebulaTarget = 1;       // ...and the brightness they are heading for
     this._stamp = -1;
   }
 
@@ -67,7 +64,7 @@ export class Environment {
     this.nebulaMaterial = new THREE.ShaderMaterial({
       vertexShader: nebulaVertex,
       fragmentShader: nebulaFragment,
-      uniforms: { uTime: { value: 0 }, uFade: { value: 1 } },
+      uniforms: { uTime: { value: 0 } },
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -116,9 +113,6 @@ export class Environment {
     const u = this.u;
     this.skyMaterial.uniforms.uTime.value = time;
     this.nebulaMaterial.uniforms.uTime.value = time;
-    // move a share of the remaining way towards the target each frame: fast at first, then slower
-    this.nebulaFade += (this.nebulaTarget - this.nebulaFade) * Math.min(1, dt * NEBULA_FADE_SPEED);
-    this.nebulaMaterial.uniforms.uFade.value = this.nebulaFade;
 
     // the items moved: put every nebula back on the middle of its category
     if (this._stamp !== u.stamp) {
@@ -139,7 +133,7 @@ export class Environment {
       }
       ring.life = Math.min(1, ring.life + dt / RING_SECONDS);
       u.position(ring.index, ring.mat.uniforms.uCentre.value);
-      // the ring grows fast at first and then slows down (the same curve as easeOut)
+      // the ring grows fast at first and then slows down
       ring.mat.uniforms.uRadius.value = RING_START_RADIUS + RING_GROWTH * (1 - Math.pow(1 - ring.life, 3));
       ring.mat.uniforms.uLife.value = ring.life;
     }
