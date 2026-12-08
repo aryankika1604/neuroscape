@@ -66,10 +66,10 @@ function markChosenChip(app, chips) {
   }
 }
 
-/** Make `word` the chosen word and fly to it. */
+/** Make `word` the chosen word. */
 function chooseWord(app, word) {
   const index = app.u.find(word);
-  if (index >= 0) app.select(index, { travel: true });
+  if (index >= 0) app.select(index);
 }
 
 /** Start waiting: if the viewer does nothing for two seconds, the first word is chosen. */

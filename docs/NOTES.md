@@ -247,3 +247,18 @@ Every number below comes from running the real model; none is made up.
 - The map turns slowly when the tab opens, until the viewer touches it.
 - What a chosen word looks like has not changed yet: it still shows the old sun, planets and side panel. Step 2 replaces that with the board.
 - The new test file is `tools/tests/e2e_words.mjs` (11 checks). It is part of `npm test`.
+
+## Related words, step 2: the target board
+
+- When a word is chosen, the camera flies to it and it becomes the middle of a round board that lies flat in the scene.
+- Its 8 most similar words fly from their places on the map onto the board. Everything else is dimmed.
+- "Most similar" is measured on the full stored vectors (512 numbers per word), not on the 3D map. Only the 2,226 stored words can be neighbours.
+- How far a word sits from the middle is the measurement: distance = 30 units x (1 - similarity). 100% alike would be the middle, 0% is the rim. The scale is the same for every word.
+- Thin rings mark 80%, 60%, 40%, 20% and 0%, each with its value written on it. Every neighbour is labelled with its word and its similarity, for example "puppy 69%".
+- The direction around the middle means nothing. The words are spread evenly, the most similar one first, so the labels do not cover each other.
+- With real data the 8 words usually sit between the 60% and the 20% ring: for a typical word the nearest one is about 50% alike and the eighth about 31%. This is what the model says; the scale is not stretched to fill the board.
+- The move uses the same mechanism as every other layout change in the app: each item has two positions and the shader blends them.
+- Stars that are lit up no longer sway, so their distance on the board stays exact.
+- The sun, the planets and the arcs no longer appear for a chosen word, and the side panel no longer opens for it. Their code is removed in step 6.
+- New data check in `pipeline/validate.py`: for all 2,226 words, the 8 most similar words worked out from scratch match the stored neighbour file, and all their similarities lie between 0 and 1 (lowest 0.159, highest 0.920).
+- The test file `e2e_words.mjs` now has 18 checks. It works out the 8 words again in the page and compares names, percentages and distances with what is drawn. The old test file `e2e.mjs` was retired.

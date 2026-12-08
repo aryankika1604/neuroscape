@@ -128,6 +128,9 @@ body.present #caption { bottom: 46px; }
 #labels div.nb { color: #fff; }
 #labels div.tag { font-size: 12.5px; color: var(--cyan); font-weight: 600; }
 #labels div.near { color: #b9c7de; font-size: 11.5px; }
+/* The board of the Related words tab: a neighbour with its similarity, and the value of a ring. */
+#labels div.word { font-size: 14.5px; font-weight: 600; color: #fff; }
+#labels div.ring { font-size: 11px; color: #8fb8c6; padding: 0; margin: 0; }
 
 /* ---------- overlays ---------- */
 #loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); z-index: 20; transition: opacity .8s; }

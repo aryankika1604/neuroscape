@@ -296,6 +296,20 @@ export class Universe {
   }
 
   /** The true neighbours of item i (the item itself is left out). */
+  /**
+   * The `count` stored words most similar to `vec`, most similar first, as { i, s }
+   * (item index and cosine similarity). Only the words from the data files are looked at:
+   * photos and phrases typed by the viewer are left out. `leaveOut` is one item that must
+   * not be in the list (the word itself), or -1.
+   */
+  nearestWords(vec, count, leaveOut = -1) {
+    const storedCount = this.baseCount;
+    function skip(j) {
+      return j === leaveOut || j >= storedCount;
+    }
+    return this._rank(vec, count, false, skip);
+  }
+
   neighbours(i, options = {}) {
     return this.nearest(this.space.vec(i), { ...options, skip: (j) => j === i });
   }

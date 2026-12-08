@@ -87,7 +87,7 @@ export class Tour {
   /** Scene 2: select one concept and fly to it. */
   async _sceneNeighbours(token) {
     const dog = this._firstKnown('dog', 'cat');
-    this.app.select(dog, { travel: true });
+    this.app.select(dog);
     this.say('Pick any concept and its true neighbours light up. Similarity is measured in 512 dimensions, not in this 3D map.');
     await this.wait(8, token);
   }

@@ -130,7 +130,7 @@ function applySelectionLink(app, params) {
   }
   if (params.get('select')) {
     const index = u.find(params.get('select'));
-    if (index >= 0) app.select(index, { travel: true });
+    if (index >= 0) app.select(index);
   }
   if (params.get('fusion')) {
     // fusion=doctor,robot   optionally with alpha=0.5 (where on the path) and ride=1

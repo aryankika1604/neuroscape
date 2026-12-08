@@ -60,13 +60,13 @@ export class Labels {
       // what the element shows now is remembered, so the page is only touched when something changes
       this.pool.push({ el, text: null, cls: null, shown: false });
     }
-    this.groups = { sel: [], hover: [], near: [], tags: [] };   // entries: { i | pos, text?, cls, color? }
+    this.groups = { sel: [], board: [], hover: [], near: [], tags: [] };   // entries: { i | pos, text?, cls, color? }
     this.showClusters = true;
     this.showNear = true;
     this.frame = 0;
   }
 
-  /** Replace the entries of one group ('sel', 'hover', 'tags'). */
+  /** Replace the entries of one group ('sel', 'board', 'hover', 'tags'). */
   set(group, entries) {
     this.groups[group] = entries;
   }
@@ -103,6 +103,7 @@ export class Labels {
     const entries = [];
     const seenItems = new Set();
     addGroup(entries, seenItems, this.groups.sel);
+    addGroup(entries, seenItems, this.groups.board);
     addGroup(entries, seenItems, this.groups.tags);
     addGroup(entries, seenItems, this.groups.hover);
     if (this.showClusters) {

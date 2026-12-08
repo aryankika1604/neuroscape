@@ -112,7 +112,7 @@ async function chooseRow(app, input, box, n) {
   box.hidden = true;
   input.blur();
   if (row.type === 'item') {
-    app.select(row.i, { travel: true });
+    app.select(row.i);
     return;
   }
   try {

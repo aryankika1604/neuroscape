@@ -20,6 +20,7 @@ RADIUS_TOLERANCE = 12          # how far a layout's radius may be from the state
 SAMPLE_SIZE = 50               # items used for the nearest-neighbour spot check
 SAMPLE_SEED = 0
 ALLOWED_LICENCES = ("cc0", "pdm")
+BOARD_WORDS = 8                # the "Related words" board shows this many words around the chosen one
 
 # Messages of the checks that failed. Filled by check(), read at the end of main().
 errors: list[str] = []
@@ -105,6 +106,36 @@ def check_neighbours(embeddings, item_count, per_item):
           f"stored nearest neighbour matches a fresh cosine search ({SAMPLE_SIZE} samples)")
 
 
+def check_related_words(embeddings, text_count, per_item):
+    """Check what the "Related words" board shows: for every word, its 8 most similar words.
+
+    The browser works them out itself from embeddings.f32. Here they are worked out a second
+    time and compared with the stored neighbour file, so two independent results must agree.
+    """
+    words = embeddings[:text_count]
+    # Maths: the vectors have length 1, so the dot product of two of them is their cosine
+    # similarity. A word's similarity with itself is set to -1 so that it cannot be its own neighbour.
+    similarity = words @ words.T
+    np.fill_diagonal(similarity, -1)
+    fresh = np.argsort(-similarity, axis=1)[:, :BOARD_WORDS]
+
+    # knn.u16 lists the nearest items of any kind. Keep the words (index below text_count), in order.
+    stored = np.fromfile(DATA / "knn.u16", np.uint16).reshape(-1, per_item)[:text_count]
+    words_that_agree = 0
+    for word in range(text_count):
+        stored_words = [index for index in stored[word] if index < text_count][:BOARD_WORDS]
+        if stored_words == list(fresh[word][:len(stored_words)]) and len(stored_words) == BOARD_WORDS:
+            words_that_agree += 1
+    check(words_that_agree == text_count,
+          f"the {BOARD_WORDS} most similar words of every word match the stored neighbours ({words_that_agree} of {text_count})")
+
+    # The board puts a word at (1 - similarity) of its radius, so every value must lie between 0 and 1.
+    shown = np.take_along_axis(similarity, fresh, axis=1)
+    check(shown.min() >= 0 and shown.max() <= 1,
+          f"all similarities shown on the board fit its scale (lowest {shown.min():.3f}, highest {shown.max():.3f})")
+    check(bool((np.diff(shown, axis=1) <= 0).all()), "on every board the words are in order, most similar first")
+
+
 def check_labels(universe, item_count):
     """Check that every item has a label and a valid category."""
     check(len(universe["labels"]) == item_count and len(universe["cats"]) == item_count,
@@ -166,6 +197,7 @@ def main():
     check_layouts(universe, item_count, text_count)
     check_layers(universe, layer_count, text_count)
     check_neighbours(embeddings, item_count, neighbours_per_item)
+    check_related_words(embeddings, text_count, neighbours_per_item)
     check_labels(universe, item_count)
     if image_count:
         check_images(universe, image_count)

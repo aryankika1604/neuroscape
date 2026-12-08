@@ -11,6 +11,7 @@ import { Planets } from './scene/planets.js';
 import { Connections } from './scene/connections.js';
 import { Environment } from './scene/environment.js';
 import { Labels } from './scene/labels.js';
+import { Board, NEIGHBOUR_COUNT, percent } from './scene/board.js';
 import { FusionPath } from './scene/fusionPath.js';
 import { TubeBatch } from './scene/tube.js';
 import { Picker } from './interact/picker.js';
@@ -27,6 +28,12 @@ const MAX_LINKS = 16;                        // arcs drawn from a selected conce
 // Frame loop
 const MAX_FRAME_SECONDS = 0.1;               // a long pause (another tab was in front) counts as one tenth of a second
 const UNIFORM_FOLLOW_RATE = 5;               // how quickly dimming, honesty colours and image fading follow their targets
+
+// The board
+const BOARD_MORPH_SECONDS = 1.4;             // the neighbours take this long to move onto the board
+const BOARD_TRAVEL_SECONDS = 1.6;            // the camera takes this long to fly to the board
+const BOARD_FOV_KICK = 6;                    // degrees the view widens in the middle of that flight
+const BOARD_CAMERA_OFFSET = new THREE.Vector3(0, 46, 62);   // from the middle of the board to the camera: above and in front
 
 // Pointer
 const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
@@ -76,6 +83,7 @@ export class App {
     this.resize = made.resize;
     this.updateScale = made.updateScale;
     this.u = new Universe(data);
+    this.state = state;                           // what is shown now (handy in the console and for the tests)
 
     // Uniforms shared by every material that draws universe items.
     this.shared = {
@@ -118,7 +126,8 @@ export class App {
     this.fusion = new FusionPath(u);
     this.axis = new TubeBatch(1, LENS_AXIS_SEGMENTS, 6);          // lens axis
     this.axis.mesh.visible = false;
-    this.scene.add(this.env.group, this.images.mesh, this.planets.group, this.cloud.mesh,
+    this.board = new Board(u.capacity);
+    this.scene.add(this.env.group, this.board.mesh, this.images.mesh, this.planets.group, this.cloud.mesh,
       this.links.mesh, this.fusion.group, this.axis.mesh);
   }
 
@@ -171,6 +180,7 @@ export class App {
     this.links.update(dt, this.time);
     this.fusion.update(dt, this.time);
     this.env.update(dt, this.time);
+    this.board.update(dt);
     if (this.lab?.active) this.lab.update(dt, this.time);
     if (this.axis.mesh.visible) this.axis.material.uniforms.uTime.value = this.time;
     this.labels.update();
@@ -302,33 +312,51 @@ export class App {
   }
 
   /**
-   * Select item `index`: find its true neighbours and light them up.
-   * travel  also fly the camera to it
-   * silent  do not tell the side panel (used when a selection is only restored)
+   * Choose word `index`. It becomes the middle of the board, and its 8 most similar words
+   * (measured on the full stored vectors, not on the map) move from the map onto the board.
+   * silent  do not tell the rest of the page (used when a selection is only restored)
    */
-  select(index, { travel = false, silent = false } = {}) {
+  select(index, { silent = false } = {}) {
     if (index < 0 || index >= this.u.count) return;
+    if (isImageKind(this.u.kind[index])) return;          // only a word can be the middle
     this._leaveLab();
     state.selected = index;
-    state.neighbours = this.u.neighbours(index);
+    state.neighbours = this.u.nearestWords(this.u.space.vec(index), NEIGHBOUR_COUNT, index);
     this.searchHits = [];
-    this.planets.setSelection(index, state.neighbours);
-    this.links.set(index, state.neighbours);
-    this._refreshStates();
+    this._showBoard();
     if (!silent) bus.emit('select', index);
-    if (travel) this.travelTo(index);
   }
 
   /** Deselect, and also forget the results of the last search. */
   clearSelection() {
     if (state.selected < 0 && !this.searchHits.length) return;
+    if (state.selected >= 0) this._hideBoard();
     state.selected = -1;
     state.neighbours = [];
     this.searchHits = [];
-    this.planets.setSelection(-1, []);
-    this.links.clear();
     this._refreshStates();
     bus.emit('select', -1);
+  }
+
+  /** Move the neighbours onto the board, light them up and fly the camera to its viewing place. */
+  _showBoard() {
+    const u = this.u;
+    const layout = this.board.layoutFor(u.layouts[state.layout], state.selected, state.neighbours);
+    u.morphTo(layout, BOARD_MORPH_SECONDS);
+    this.board.show();
+    this.labels.set('board', this.board.ringLabels());
+    this._refreshStates();
+    // the camera always ends at the same place relative to the board, so every board looks the same size
+    const target = this.board.centre.clone();
+    const position = target.clone().add(BOARD_CAMERA_OFFSET);
+    this.rig.travelToPose(position, target, BOARD_TRAVEL_SECONDS, BOARD_FOV_KICK);
+  }
+
+  /** Send the neighbours back to their places on the map and let the rings fade. */
+  _hideBoard() {
+    this.u.morphTo(this.u.layouts[state.layout], BOARD_MORPH_SECONDS);
+    this.board.hide();
+    this.labels.set('board', []);
   }
 
   /** Push selection / fusion / search state into the per-item state attribute and the labels. */
@@ -346,9 +374,10 @@ export class App {
         labelled.unshift({ i: endpoint, cls: 'sel' });
       }
     } else if (state.selected >= 0) {
+      // each neighbour is labelled with its word and how alike it is to the word in the middle
       for (const neighbour of state.neighbours) {
         itemStates.push([neighbour.i, STATE.NEIGHBOUR]);
-        labelled.push({ i: neighbour.i, cls: 'nb' });
+        labelled.push({ i: neighbour.i, text: `${this.u.labels[neighbour.i]} ${percent(neighbour.s)}`, cls: 'word' });
       }
       itemStates.push([state.selected, STATE.SELECTED]);
       labelled.unshift({ i: state.selected, cls: 'sel' });
@@ -713,10 +742,9 @@ export class App {
     const u = this.u;
     const vec = await this.embed.text(query);
     const hits = u.nearest(vec);
+    if (state.selected >= 0) this._hideBoard();
     state.selected = -1;
     state.neighbours = [];
-    this.planets.setSelection(-1, hits);
-    this.links.clear();
     this.searchHits = hits;
     this._refreshStates();
     // fly to where the phrase would sit if it were on the map: among its nearest text concepts
@@ -743,7 +771,7 @@ export class App {
     label = label.trim().slice(0, 80);
     const existing = this.u.find(label);
     if (existing >= 0) {
-      this.select(existing, { travel: true });
+      this.select(existing);
       return existing;
     }
     vec = vec ?? await this.embed.text(label);
@@ -755,7 +783,7 @@ export class App {
     if (persist) this._persist({ label, kind: 'text', vec });
     if (announce) {
       this.env.shockwave(index, this.u.categories[this.u.cats[index]].rgb);
-      this.select(index, { travel: true });
+      this.select(index);
     }
     bus.emit('added', index);
     return index;
@@ -773,7 +801,7 @@ export class App {
     const index = this._insertUserImage({ label, vec, tile, thumb, now: this.time });
     this._persist({ label, kind: 'image', vec, thumb });
     this.env.shockwave(index, this.u.categories[this.u.cats[index]].rgb);
-    this.select(index, { travel: true });
+    this.select(index);
     bus.emit('added', index);
     return index;
   }

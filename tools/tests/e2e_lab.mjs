@@ -207,7 +207,7 @@ check('long sentences are cut to the limit and labelled', cut.s.truncated === tr
 
 // ---- anything that acts on the concept map leaves the lab first (the search box itself is hidden in the lab)
 await ev(() => neuroscape.select(neuroscape.u.find('volcano'))); await sleep(3000);
-const out = await ev(() => ({ active: neuroscape.lab.active, mode: document.querySelector('#modes [data-mode].active').dataset.mode, title: document.querySelector('#panel h2')?.textContent,
+const out = await ev(() => ({ active: neuroscape.lab.active, mode: document.querySelector('#modes [data-mode].active').dataset.mode, title: neuroscape.u.labels[neuroscape.state.selected],
   cloud: neuroscape.cloud.mesh.visible, tokens: neuroscape.lab.scene.group.visible, tags: neuroscape.labels.groups.tags.length }));
 check('acting on the concept map from inside the lab returns to the map', !out.active && out.mode === 'explore' && out.title === 'volcano' && out.cloud && !out.tokens && out.tags === 0, out);
 await page.click('[data-mode=llm]'); await sleep(2400);
@@ -218,7 +218,7 @@ const back = await ev(() => ({ lab: neuroscape.lab.active, cloud: neuroscape.clo
   group: neuroscape.lab.scene.group.visible, ctx: document.getElementById('context').hidden }));
 check('leaving the lab restores the universe', !back.lab && back.cloud && back.legend && back.side && !back.group && back.ctx, back);
 await ev(() => neuroscape.select(neuroscape.u.find('dog'))); await sleep(400);
-check('explore still works afterwards', await ev(() => document.querySelector('#panel h2').textContent === 'dog' && neuroscape.links.targets.length > 0));
+check('explore still works afterwards', await ev(() => neuroscape.u.labels[neuroscape.state.selected] === 'dog' && neuroscape.state.neighbours.length === 8));
 await page.click('[data-mode=llm]'); await sleep(2400);
 check('re-entering keeps the last trace, and the tab opens the tower', await ev(() => neuroscape.lab.active && neuroscape.lab.trace.meta.title === 'Your text' && neuroscape.lab.kind === 'tower' && document.getElementById('labside').hidden));
 

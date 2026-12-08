@@ -26,8 +26,11 @@ void main() {
   // drawn at a blend of them. uMix runs from 0 to 1 while a layout change animates.
   vec3 blended = mix(position, posB, uMix);
   // slow drift so the universe never looks frozen
-  // (each star sways a third of a unit on its own rhythm, set by its seed)
-  blended += 0.35 * vec3(sin(uTime * 0.41 + aSeed * 40.0), cos(uTime * 0.37 + aSeed * 71.0), sin(uTime * 0.29 + aSeed * 113.0));
+  // (each star sways a third of a unit on its own rhythm, set by its seed).
+  // Highlighted stars stand still: on the board their distance from the middle is a measurement.
+  if (aState < 0.5) {
+    blended += 0.35 * vec3(sin(uTime * 0.41 + aSeed * 40.0), cos(uTime * 0.37 + aSeed * 71.0), sin(uTime * 0.29 + aSeed * 113.0));
+  }
 
   // view space: the camera sits at the origin and looks down -z
   vec4 viewPosition = modelViewMatrix * vec4(blended, 1.0);

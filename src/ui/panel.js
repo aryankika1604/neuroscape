@@ -12,19 +12,13 @@ const BAR_RANGE_PERCENT = 86;        // the most similar one gets 14 + 86 = 100%
 export function initPanel(app) {
   const panel = document.getElementById('panel');
 
-  bus.on('select', (index) => {
-    if (state.mode === 'llm') return;
-    // after a search nothing is selected, and the panel keeps showing the search results
-    if (index >= 0 || !app.searchHits.length) renderSelection(app, panel, index);
+  // A chosen word is shown by the board, so the panel only lists the results of a search.
+  bus.on('select', () => {
+    if (state.mode !== 'llm' && !app.searchHits.length) panel.hidden = true;
   });
   bus.on('search', (search) => renderSearch(app, panel, search));
   bus.on('mode', (mode) => {
-    if (mode === 'llm') return;
-    if (mode !== 'fusion' && state.selected >= 0) renderSelection(app, panel, state.selected);
-    else panel.hidden = true;
-  });
-  bus.on('layout', () => {
-    if (state.mode !== 'llm' && state.selected >= 0 && !panel.hidden) renderSelection(app, panel, state.selected);
+    if (mode !== 'llm') panel.hidden = true;
   });
 }
 
@@ -66,7 +60,7 @@ function groupsHtml(app, items, textTitle, imageTitle) {
 function wireRows(app, panel) {
   for (const row of panel.querySelectorAll('.nb')) {
     const index = Number(row.dataset.i);
-    row.addEventListener('click', () => app.select(index, { travel: true }));
+    row.addEventListener('click', () => app.select(index));
     row.addEventListener('mouseenter', () => app.hover(index));
     row.addEventListener('mouseleave', () => app.hover(-1));
   }

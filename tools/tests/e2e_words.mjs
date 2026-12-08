@@ -1,7 +1,10 @@
 // Browser test: the "Related words" tab.
 //
-// Step 1, the first look: the tab shows one line, a search box and five words to try.
+// The first look: the tab shows one line, a search box and five words to try.
 // If the viewer does nothing for two seconds, the first word is chosen for them.
+//
+// The board: the chosen word sits in the middle and its 8 most similar words around it.
+// How far each one is from the middle is BOARD_RADIUS x (1 - similarity), for every word.
 //
 //   1. python3 tools/serve.py            (or: cd pipeline && uv run python llm_server.py)
 //   2. cd tools/tests && npm install && node e2e_words.mjs
@@ -16,6 +19,9 @@ const START_WORDS = ['dog', 'ocean', 'coffee', 'piano', 'bicycle'];
 const PHOTO_CUT_OFF = 0.2;        // a photo counts as a match from this similarity on (the app's own rule)
 const BEFORE_CHOICE_MS = 1000;    // a moment inside the two seconds of waiting
 const AFTER_CHOICE_MS = 3500;     // a moment well after the two seconds
+const BOARD_RADIUS = 30;          // world units from the middle of the board to its rim (the app's own number)
+const BOARD_SETTLE_MS = 2200;     // the neighbours take 1.4 s to move onto the board
+const NEAR_ENOUGH = 0.01;         // world units: two distances this close count as equal
 
 const results = {};
 
@@ -61,7 +67,7 @@ function lookAtPage() {
     if (button.classList.contains('active')) report.litChips.push(button.textContent);
   }
 
-  const selected = app.planets.selected;            // the chosen word, or -1
+  const selected = app.state.selected;              // the chosen word, or -1
   report.chosen = selected >= 0 ? app.u.labels[selected] : null;
   report.mix = app.u.mix;                           // 1 = nothing is moving between two layouts
   return report;
@@ -94,6 +100,92 @@ function measureStartWords(words, photoCutOff) {
     measured.push(entry);
   }
   return measured;
+}
+
+/**
+ * Runs inside the page. Reports the board: the word in the middle, the lit words around it,
+ * where they are in the 3D scene, and what their labels say. It also works out the 8 most
+ * similar words again, straight from the stored vectors, to compare with.
+ */
+function lookAtBoard() {
+  const app = window.neuroscape;
+  const universe = app.u;
+  const centre = app.state.selected;
+  const report = { centre: centre >= 0 ? universe.labels[centre] : null, mix: universe.mix, dimming: app.shared.uFocus.value };
+  report.ringsShown = app.board.mesh.visible && app.board.material.uniforms.uOpacity.value > 0.9;
+
+  function distanceBetween(positions, first, second) {
+    const dx = positions[first * 3] - positions[second * 3];
+    const dy = positions[first * 3 + 1] - positions[second * 3 + 1];
+    const dz = positions[first * 3 + 2] - positions[second * 3 + 2];
+    return Math.hypot(dx, dy, dz);
+  }
+
+  // items that are lit up: 1 = a neighbour, 2 = the word in the middle
+  report.litCount = 0;
+  for (let i = 0; i < universe.count; i++) {
+    if (universe.stateArr[i] !== 0) report.litCount += 1;
+  }
+
+  // the labels on screen
+  report.wordLabels = [];
+  for (const element of document.querySelectorAll('#labels div.word')) {
+    if (element.style.display !== 'none') report.wordLabels.push(element.textContent);
+  }
+  report.ringLabels = [];
+  for (const element of document.querySelectorAll('#labels div.ring')) {
+    if (element.style.display !== 'none') report.ringLabels.push(element.textContent);
+  }
+  report.ringDistances = [];
+  for (const label of app.labels.groups.board) {
+    const dx = label.pos[0] - app.board.centre.x;
+    const dz = label.pos[2] - app.board.centre.z;
+    report.ringDistances.push({ text: label.text, distance: Math.hypot(dx, dz) });
+  }
+  if (centre < 0) return report;
+
+  // what the app shows
+  const home = universe.layouts.umap;
+  report.neighbours = [];
+  for (const neighbour of app.state.neighbours) {
+    report.neighbours.push({
+      word: universe.labels[neighbour.i],
+      similarity: neighbour.s,
+      distance: distanceBetween(universe.cur, neighbour.i, centre),          // where it is now
+      startedOnMap: distanceBetween(universe.a, neighbour.i, centre) > 0 && universe.a[neighbour.i * 3] === home[neighbour.i * 3],
+      isStoredWord: neighbour.i < universe.nText,
+    });
+  }
+  report.centreAtHome = universe.cur[centre * 3] === home[centre * 3] && universe.cur[centre * 3 + 1] === home[centre * 3 + 1];
+
+  // the same 8 words worked out again from the stored vectors: every stored word, sorted by similarity
+  const similarities = universe.space.sims(universe.space.vec(centre));
+  const order = [];
+  for (let other = 0; other < universe.nText; other++) {
+    if (other !== centre) order.push(other);
+  }
+  order.sort((first, second) => similarities[second] - similarities[first]);
+  report.fresh = [];
+  for (const other of order.slice(0, 8)) {
+    report.fresh.push({ word: universe.labels[other], similarity: similarities[other] });
+  }
+  return report;
+}
+
+/** True if the board in `report` shows exactly the 8 most similar words, each at its true distance. */
+function boardIsTrue(report) {
+  if (!report.neighbours || report.neighbours.length !== 8) return false;
+  for (let rank = 0; rank < 8; rank++) {
+    const shown = report.neighbours[rank];
+    const fresh = report.fresh[rank];
+    if (shown.word !== fresh.word || !shown.isStoredWord) return false;
+    if (Math.abs(shown.similarity - fresh.similarity) > 1e-6) return false;
+    const wantedDistance = BOARD_RADIUS * (1 - fresh.similarity);
+    if (Math.abs(shown.distance - wantedDistance) > NEAR_ENOUGH) return false;
+    const wantedLabel = `${fresh.word} ${Math.round(fresh.similarity * 100)}%`;
+    if (!report.wordLabels.includes(wantedLabel)) return false;
+  }
+  return true;
 }
 
 const browser = await puppeteer.launch({
@@ -146,6 +238,55 @@ await sleep(AFTER_CHOICE_MS - BEFORE_CHOICE_MS);
 const chosen = await page.evaluate(lookAtPage);
 check('with no input, the first word is chosen after two seconds, and the line stays',
   chosen.chosen === START_WORDS[0] && chosen.litChips.join() === START_WORDS[0] && chosen.line === THE_LINE, chosen);
+
+// ------------------------------------------------------------ the board of the first word
+await sleep(BOARD_SETTLE_MS);
+const dogBoard = await page.evaluate(lookAtBoard);
+check('the chosen word is in the middle, at its own place on the map, and everything else is dimmed',
+  dogBoard.centre === 'dog' && dogBoard.centreAtHome && dogBoard.litCount === 9 && dogBoard.dimming > 0.9 && dogBoard.mix === 1, dogBoard);
+check('the board shows the 8 most similar stored words, each labelled with its similarity and placed at 30 x (1 - similarity) from the middle',
+  boardIsTrue(dogBoard), dogBoard);
+let movedFromMap = true;
+for (const neighbour of dogBoard.neighbours) {
+  if (!neighbour.startedOnMap) movedFromMap = false;
+}
+check('the 8 words moved there from their places on the map (the two-position morph)', movedFromMap, dogBoard.neighbours);
+let ringsAreTrue = dogBoard.ringsShown && dogBoard.ringLabels.length === 5;
+for (const ring of dogBoard.ringDistances) {
+  const wantedDistance = BOARD_RADIUS * (1 - Number(ring.text.replace('%', '')) / 100);
+  if (Math.abs(ring.distance - wantedDistance) > NEAR_ENOUGH) ringsAreTrue = false;
+}
+check('rings are drawn at 80%, 60%, 40%, 20% and 0%, and each value is written at its own distance',
+  ringsAreTrue && dogBoard.ringLabels.join() === '80%,60%,40%,20%,0%', { labels: dogBoard.ringLabels, distances: dogBoard.ringDistances });
+let nearerMeansMoreAlike = true;
+for (let rank = 1; rank < dogBoard.neighbours.length; rank++) {
+  const closer = dogBoard.neighbours[rank - 1];
+  const further = dogBoard.neighbours[rank];
+  if (closer.similarity < further.similarity || closer.distance > further.distance + NEAR_ENOUGH) nearerMeansMoreAlike = false;
+}
+check('a word that is more alike is never further from the middle', nearerMeansMoreAlike, dogBoard.neighbours);
+
+// the same scale for another word
+await page.click('#words-chips button[data-word=bicycle]');
+await sleep(BOARD_SETTLE_MS);
+const bicycleBoard = await page.evaluate(lookAtBoard);
+check('another word gets a board on the same scale', bicycleBoard.centre === 'bicycle' && bicycleBoard.litCount === 9 && boardIsTrue(bicycleBoard), bicycleBoard);
+
+// Esc: the words go back to the map
+await page.keyboard.press('Escape');
+await sleep(BOARD_SETTLE_MS);
+const cleared = await page.evaluate(() => {
+  const universe = window.neuroscape.u;
+  const home = universe.layouts.umap;
+  let allAtHome = true;
+  for (let n = 0; n < universe.count * 3; n++) {
+    if (universe.cur[n] !== home[n]) allAtHome = false;
+  }
+  const wordLabels = [...document.querySelectorAll('#labels div.word')].filter((element) => element.style.display !== 'none').length;
+  return { chosen: window.neuroscape.state.selected, allAtHome, rings: window.neuroscape.board.mesh.visible, wordLabels, dimming: window.neuroscape.shared.uFocus.value };
+});
+check('Esc sends every word back to its place on the map and removes the board',
+  cleared.chosen === -1 && cleared.allAtHome && !cleared.rings && cleared.wordLabels === 0 && cleared.dimming < 0.1, cleared);
 
 // ------------------------------------------------------------ any input hands over to the viewer
 await open('?mode=explore');
