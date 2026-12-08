@@ -6,6 +6,9 @@
 // The board: the chosen word sits in the middle and its 8 most similar words around it.
 // How far each one is from the middle is BOARD_RADIUS x (1 - similarity), for every word.
 //
+// The walk: a click on one of the 8 words makes it the new middle. A trail shows the last
+// five words; a click on one of them goes back.
+//
 //   1. python3 tools/serve.py            (or: cd pipeline && uv run python llm_server.py)
 //   2. cd tools/tests && npm install && node e2e_words.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
@@ -172,6 +175,53 @@ function lookAtBoard() {
   return report;
 }
 
+/** Runs inside the page. Where on the page (in CSS pixels) the star of `word` is drawn right now. */
+function screenPlaceOf(word) {
+  const app = window.neuroscape;
+  const point = app.u.position(app.u.find(word)).project(app.camera);      // 3D point -> -1..1 across the window
+  return { x: (point.x * 0.5 + 0.5) * window.innerWidth, y: (-point.y * 0.5 + 0.5) * window.innerHeight };
+}
+
+/**
+ * Runs inside the page. Finds a star of the dimmed map that is drawn inside the window,
+ * away from the board's own words and the controls, and reports where it is.
+ */
+function findBackdropStar() {
+  const app = window.neuroscape;
+  const universe = app.u;
+  const lit = [app.state.selected];
+  for (const neighbour of app.state.neighbours) lit.push(neighbour.i);
+  const litPlaces = [];
+  for (const index of lit) {
+    const point = universe.position(index).project(app.camera);
+    litPlaces.push({ x: (point.x * 0.5 + 0.5) * window.innerWidth, y: (-point.y * 0.5 + 0.5) * window.innerHeight });
+  }
+  for (let i = 0; i < universe.nText; i++) {
+    if (lit.includes(i)) continue;
+    const point = universe.position(i).project(app.camera);
+    if (point.z > 1 || point.z < -1) continue;                             // behind the camera
+    const x = (point.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-point.y * 0.5 + 0.5) * window.innerHeight;
+    if (x < 300 || x > window.innerWidth - 300 || y < 260 || y > window.innerHeight - 200) continue;
+    let clearOfBoardWords = true;
+    for (const place of litPlaces) {
+      if (Math.hypot(place.x - x, place.y - y) < 60) clearOfBoardWords = false;
+    }
+    if (clearOfBoardWords) return { word: universe.labels[i], x, y };
+  }
+  return null;
+}
+
+/** Runs inside the page. The trail as text: the words in order, the current one marked with *. */
+function readTrail() {
+  const box = document.getElementById('words-trail');
+  const words = [];
+  for (const button of box.querySelectorAll('button')) {
+    words.push(button.textContent + (button.classList.contains('active') ? '*' : ''));
+  }
+  return { shown: !box.hidden, words: words.join(' > ') };
+}
+
 /** True if the board in `report` shows exactly the 8 most similar words, each at its true distance. */
 function boardIsTrue(report) {
   if (!report.neighbours || report.neighbours.length !== 8) return false;
@@ -287,6 +337,46 @@ const cleared = await page.evaluate(() => {
 });
 check('Esc sends every word back to its place on the map and removes the board',
   cleared.chosen === -1 && cleared.allAtHome && !cleared.rings && cleared.wordLabels === 0 && cleared.dimming < 0.1, cleared);
+
+// ------------------------------------------------------------ the walk
+await open('?select=dog');
+await sleep(BOARD_SETTLE_MS);
+const oneWord = await page.evaluate(readTrail);
+check('with one word chosen there is no trail yet', !oneWord.shown, oneWord);
+
+const puppyPlace = await page.evaluate(screenPlaceOf, 'puppy');
+await page.mouse.click(puppyPlace.x, puppyPlace.y);
+await sleep(BOARD_SETTLE_MS);
+const puppyBoard = await page.evaluate(lookAtBoard);
+const twoWords = await page.evaluate(readTrail);
+check('a click on one of the 8 words makes it the new middle, with its own true board',
+  puppyBoard.centre === 'puppy' && puppyBoard.centreAtHome && puppyBoard.litCount === 9 && boardIsTrue(puppyBoard), puppyBoard);
+check('the trail then shows both words, the current one last', twoWords.shown && twoWords.words === 'dog > puppy*', twoWords);
+
+const backdropStar = await page.evaluate(findBackdropStar);
+await page.mouse.move(backdropStar.x, backdropStar.y);
+await sleep(200);
+const hoveredItem = await page.evaluate(() => window.neuroscape.state.hovered);
+await page.mouse.click(backdropStar.x, backdropStar.y);
+await sleep(600);
+const afterBackdropClick = await page.evaluate(lookAtPage);
+check('a star of the dimmed map behind the board cannot be hovered or clicked',
+  backdropStar !== null && hoveredItem === -1 && afterBackdropClick.chosen === 'puppy', { backdropStar, hoveredItem, chosen: afterBackdropClick.chosen });
+
+// walk on until six words have been chosen: the trail keeps the last five
+for (const word of ['ocean', 'coffee', 'piano', 'bicycle']) {
+  await page.click(`#words-chips button[data-word=${word}]`);
+  await sleep(300);
+}
+const sixWords = await page.evaluate(readTrail);
+check('the trail keeps the last five words', sixWords.words === 'puppy > ocean > coffee > piano > bicycle*', sixWords);
+
+await page.click('#words-trail button:nth-of-type(2)');          // "ocean"
+await sleep(BOARD_SETTLE_MS);
+const wentBack = await page.evaluate(lookAtBoard);
+const trailAfterBack = await page.evaluate(readTrail);
+check('a click on a word of the trail goes back to it, and the trail ends there',
+  wentBack.centre === 'ocean' && boardIsTrue(wentBack) && trailAfterBack.words === 'puppy > ocean*', { centre: wentBack.centre, trail: trailAfterBack });
 
 // ------------------------------------------------------------ any input hands over to the viewer
 await open('?mode=explore');

@@ -37,8 +37,6 @@ const BOARD_CAMERA_OFFSET = new THREE.Vector3(0, 46, 62);   // from the middle o
 
 // Pointer
 const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
-const DOUBLE_CLICK_MS = 380;
-const DOUBLE_CLICK_MAX_MOVE = 8;
 
 // Camera distances
 const TEXT_VIEW_DISTANCE = 40;               // how far the camera stops from a concept it travels to
@@ -141,6 +139,7 @@ export class App {
     this.picker.imageRadius = () => this.images.size * 0.5;
     this.picker.sphereRadius = (index) => this.planets.radiusOf(index);
     this.picker.imagesVisible = () => this.shared.uImageFade.value > 0.5;
+    this.picker.canPick = (index) => this._canPick(index);
   }
 
   // ------------------------------------------------------------------ boot
@@ -210,13 +209,12 @@ export class App {
 
   // --------------------------------------------------------------- pointer
 
-  /** Mouse, pen and touch on the 3D picture: hover, click, double click. (Dragging is the camera rig's job.) */
+  /** Mouse, pen and touch on the 3D picture: hover and click. (Dragging is the camera rig's job.) */
   _bindPointer() {
     this.pointer = {
       down: null,               // { x, y } where the button went down, while it is down
       lastMove: null,           // the latest move event
       hoverScheduled: false,    // true while a hover check is waiting for the next frame
-      lastClick: null,          // { time, x, y } of the previous click, to recognise a double click
     };
     const canvas = this.canvas;
     canvas.addEventListener('pointerdown', (event) => this._onPointerDown(event));
@@ -258,7 +256,7 @@ export class App {
     else this.hover(-1);
   }
 
-  /** A release without much movement is a click: select what is under it, or travel to it on a double click. */
+  /** A release without much movement is a click: the word under it becomes the middle of the board. */
   _onPointerUp(event) {
     const pointer = this.pointer;
     if (!pointer.down) return;
@@ -270,28 +268,23 @@ export class App {
       return;
     }
     const index = this.picker.pick(event.clientX, event.clientY);
-
-    // Double click / double tap is detected here rather than with the dblclick event,
-    // so it behaves the same for mouse, pen and touch.
-    const now = performance.now();
-    const last = pointer.lastClick;
-    const isDouble = last && now - last.time < DOUBLE_CLICK_MS
-      && Math.hypot(event.clientX - last.x, event.clientY - last.y) < DOUBLE_CLICK_MAX_MOVE;
-    if (isDouble) pointer.lastClick = null;
-    else pointer.lastClick = { time: now, x: event.clientX, y: event.clientY };
-
-    if (index < 0) {
-      // a click on empty space clears the selection (in Fusion mode it does nothing)
-      if (state.mode !== 'fusion') this.clearSelection();
-      return;
-    }
-    if (isDouble) {
-      this.select(index);
-      this.travelTo(index);
-      return;
-    }
+    if (index < 0) return;                                // empty space: nothing happens (Esc clears the board)
     if (state.mode === 'fusion') this.pickFusionEndpoint(index);
     else this.select(index);
+  }
+
+  /**
+   * May item `index` be hovered and clicked right now? Photos never (only a word can be the
+   * middle). While a board is shown, only its 8 words: the dimmed map behind it is a backdrop.
+   */
+  _canPick(index) {
+    if (state.mode !== 'explore') return true;
+    if (isImageKind(this.u.kind[index])) return false;
+    if (state.selected < 0) return true;
+    for (const neighbour of state.neighbours) {
+      if (neighbour.i === index) return true;
+    }
+    return false;
   }
 
   /** Highlight the item under the pointer (-1 for none) and show its label. */

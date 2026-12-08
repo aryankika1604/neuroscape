@@ -1,5 +1,6 @@
-// The "Related words" tab: the line that says what to do, five words to try, and the first look
-// (if the viewer does nothing for two seconds, the first word is chosen for them).
+// The "Related words" tab: the line that says what to do, five words to try, the first look
+// (if the viewer does nothing for two seconds, the first word is chosen for them), and the
+// trail of the last words the viewer walked through.
 
 import { bus, state, escapeHtml } from '../core/state.js';
 
@@ -8,14 +9,17 @@ import { bus, state, escapeHtml } from '../core/state.js';
 export const START_WORDS = ['dog', 'ocean', 'coffee', 'piano', 'bicycle'];
 const FIRST_LOOK_MS = 2000;                               // how long the page waits before it picks the first word itself
 const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel']; // any of these means the viewer has taken over
+const TRAIL_LENGTH = 5;                                   // the trail remembers this many words
 
 let firstLookTimer = null;                                // the waiting timer, or null when nothing is waiting
 let previousMode = state.mode;                            // the mode before the latest change
+let trail = [];                                           // item numbers of the last words chosen, oldest first
 
 /** Connect the line and the five words to the app. */
 export function initWords(app) {
   const section = document.getElementById('words');
   const chips = document.getElementById('words-chips');
+  const trailBox = document.getElementById('words-trail');
   drawChips(app, chips);
   showSection(section);
 
@@ -27,9 +31,11 @@ export function initWords(app) {
     if (mode === 'explore' && cameFromLab) startFirstLook(app);
     else cancelFirstLook();
   });
-  bus.on('select', () => {
+  bus.on('select', (index) => {
     cancelFirstLook();
     markChosenChip(app, chips);
+    if (index >= 0) addToTrail(index);
+    drawTrail(app, trailBox);
   });
   // capture: a field that stops its own key events from spreading must still count as input
   for (const name of INPUT_EVENTS) {
@@ -63,6 +69,36 @@ function markChosenChip(app, chips) {
     const isChosen = button.dataset.word === chosenWord;
     button.classList.toggle('active', isChosen);
     button.setAttribute('aria-pressed', String(isChosen));
+  }
+}
+
+/**
+ * Remember that word `index` was chosen. A word that is already in the trail means the
+ * viewer went back to it: the trail is cut there. Otherwise the word is added at the end.
+ */
+function addToTrail(index) {
+  const place = trail.indexOf(index);
+  if (place >= 0) {
+    trail = trail.slice(0, place + 1);
+    return;
+  }
+  trail.push(index);
+  if (trail.length > TRAIL_LENGTH) trail.shift();          // the oldest word is forgotten
+}
+
+/** Draw the trail: one button per word, the current word last. It is shown from the second word on. */
+function drawTrail(app, trailBox) {
+  trailBox.hidden = trail.length < 2;
+  let html = '';
+  for (let n = 0; n < trail.length; n++) {
+    const index = trail[n];
+    const isCurrent = index === state.selected;
+    if (n > 0) html += '<span aria-hidden="true">›</span>';
+    html += `<button data-index="${index}" class="${isCurrent ? 'active' : ''}" title="Go back to this word">${escapeHtml(app.u.labels[index])}</button>`;
+  }
+  trailBox.innerHTML = html;
+  for (const button of trailBox.querySelectorAll('button')) {
+    button.addEventListener('click', () => app.select(Number(button.dataset.index)));
   }
 }
 

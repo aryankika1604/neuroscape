@@ -27,10 +27,11 @@ export class Picker {
     this.canvas = canvas;
     this.raycaster = new THREE.Raycaster();
     this.pixelTolerance = 11;       // CSS pixels
-    // Three questions the owner of the picker answers by replacing these functions:
+    // Four questions the owner of the picker answers by replacing these functions:
     this.imageRadius = () => 2;     // world half-size of an image billboard (set by main)
     this.sphereRadius = () => 0;    // world radius if the item is currently a sphere
     this.imagesVisible = () => true;
+    this.canPick = () => true;      // may item i be picked at all right now?
   }
 
   /** The ray from the camera through a point of the page (in CSS pixels). */
@@ -63,6 +64,7 @@ export class Picker {
     for (let i = 0; i < u.count; i++) {
       const isImage = isImageKind(u.kind[i]);
       if (isImage && !showImages) continue;
+      if (!this.canPick(i)) continue;
 
       // Ray-to-point distance. With `toItem` = the vector from the ray's start to the item and the
       // ray's direction of length 1, the dot product gives how far along the ray the closest point

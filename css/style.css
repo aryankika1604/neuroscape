@@ -156,6 +156,11 @@ body.present #question { top: 22px; }
 #words-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
 #words-chips button { pointer-events: auto; border-radius: 100px; padding: 6px 16px; font-size: 14px; }
 #words-chips button.active { background: #24454c; border-color: #4f958e; color: #a1fff1; }
+#words-trail { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+#words-trail[hidden] { display: none; }
+#words-trail button { pointer-events: auto; background: none; border-color: transparent; padding: 3px 8px; color: var(--muted); }
+#words-trail button:hover { border-color: var(--line); color: var(--text); }
+#words-trail button.active { color: #a1fff1; }
 body.present #words { top: 22px; }
 body.present #words-chips { display: none; }
 @media (max-width: 900px) { #words-line { font-size: 21px; } }

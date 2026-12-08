@@ -262,3 +262,15 @@ Every number below comes from running the real model; none is made up.
 - The sun, the planets and the arcs no longer appear for a chosen word, and the side panel no longer opens for it. Their code is removed in step 6.
 - New data check in `pipeline/validate.py`: for all 2,226 words, the 8 most similar words worked out from scratch match the stored neighbour file, and all their similarities lie between 0 and 1 (lowest 0.159, highest 0.920).
 - The test file `e2e_words.mjs` now has 18 checks. It works out the 8 words again in the page and compares names, percentages and distances with what is drawn. The old test file `e2e.mjs` was retired.
+
+## Related words, step 3: the walk
+
+- A click on one of the 8 words around the middle makes that word the new middle. Its own 8 most similar words fly in, and the old ones fly back to the map.
+- This is one more use of the same morph: the new board is written as the target, and everything moves there from where it is now.
+- Under the five start words a trail shows the words you walked through, for example "dog › puppy › kitten". It appears from the second word on and remembers the last five.
+- A click on a word of the trail goes back to it. The trail is then cut at that word.
+- While a board is shown, only its 8 words can be hovered and clicked. The dimmed stars and photos behind it are a backdrop and do not react.
+- A click on empty space does nothing. Esc removes the board.
+- Double-click no longer flies anywhere: one click on a word is all there is.
+- The picking is still the hand-written ray test in `src/interact/picker.js`. It only got one more question to ask: "may this item be picked right now?"
+- The test file `e2e_words.mjs` now has 24 checks. It clicks the real star of "puppy" with the mouse, then a dimmed star, then walks through six words and goes back.
