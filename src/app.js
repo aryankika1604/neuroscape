@@ -39,6 +39,10 @@ const BOARD_LOOK_BELOW = 8;                  // the camera looks at a point this
 const REGION_NAMES_SHOWN = 5;                // region names written large on the dimmed map behind a board
 const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel'];   // any of these stops the slow turn of the camera
 
+// A phrase typed by the viewer
+const MAX_PHRASE_LENGTH = 80;                // letters kept of a typed phrase
+const TYPED_NOTE = 'computed in your browser';   // written beside a typed phrase in the middle of the board
+
 // Pointer
 const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
 
@@ -414,7 +418,7 @@ export class App {
         labelled.push({ i: neighbour.i, text: `${this.u.labels[neighbour.i]} ${percent(neighbour.s)}`, cls: 'word' });
       }
       itemStates.push([state.selected, STATE.SELECTED]);
-      labelled.unshift({ i: state.selected, cls: 'sel' });
+      labelled.unshift({ i: state.selected, text: this._middleLabel(state.selected), cls: 'sel' });
     } else if (this.searchHits.length) {
       for (const hit of this.searchHits) {
         itemStates.push([hit.i, STATE.HIT]);
@@ -427,6 +431,36 @@ export class App {
     const anythingHighlighted = itemStates.length > 0;
     this.targets.focus = anythingHighlighted ? 1 : 0;
     this.labels.showNear = !anythingHighlighted;
+  }
+
+  /** What is written beside the word in the middle. A typed phrase says where its numbers come from. */
+  _middleLabel(index) {
+    const label = this.u.labels[index];
+    if (this.u.kind[index] === KIND.USER_TEXT) return `${label} · ${TYPED_NOTE}`;
+    return label;
+  }
+
+  /**
+   * A phrase typed by the viewer becomes the middle of the board. A stored word is simply
+   * chosen. Anything else is turned into a vector by the CLIP model running in the browser,
+   * and its 8 words are the stored words most similar to that vector. Nothing is saved:
+   * the phrase is gone after a reload. Returns the item number of the phrase.
+   */
+  async choosePhrase(text) {
+    const phrase = text.trim().slice(0, MAX_PHRASE_LENGTH);
+    if (!phrase) return -1;
+    this._leaveLab();
+    const known = this.u.find(phrase);            // a stored word, or a phrase typed earlier
+    if (known >= 0) {
+      this.select(known);
+      return known;
+    }
+    if (this.u.count >= this.u.capacity) throw new Error('there is no room for more phrases; reload the page to start again');
+    const vector = await this.embed.text(phrase);
+    const index = this.u.add({ label: phrase, vec: vector, kind: KIND.USER_TEXT, now: this.time, extraLayouts: this._extraLayouts() });
+    this.env.shockwave(index, this.u.categories[this.u.cats[index]].rgb);
+    this.select(index);
+    return index;
   }
 
   /** Fly the camera to item `index`. Returns a promise that resolves on arrival. */

@@ -15,6 +15,10 @@
 // The photos: under the board, up to three stored photos that match the word (similarity of
 // 0.2 or more), drawn as textured tiles in the 3D scene. No row when no photo passes.
 //
+// A typed phrase: any text typed into the search box becomes the middle of the board. The
+// CLIP model runs in the browser for it (this part of the test downloads the model, so it
+// needs the internet). Fly mode on the F key is checked here too.
+//
 //   1. python3 tools/serve.py            (or: cd pipeline && uv run python llm_server.py)
 //   2. cd tools/tests && npm install && node e2e_words.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
@@ -31,6 +35,9 @@ const AFTER_CHOICE_MS = 3500;     // a moment well after the two seconds
 const BOARD_RADIUS = 30;          // world units from the middle of the board to its rim (the app's own number)
 const BOARD_SETTLE_MS = 2200;     // the neighbours take 1.4 s to move onto the board
 const NEAR_ENOUGH = 0.01;         // world units: two distances this close count as equal
+const TYPED_PHRASE = 'a sleepy dragon guarding a library';
+const TYPED_NOTE = 'computed in your browser';       // written beside a typed phrase (the app's own words)
+const MODEL_WAIT_MS = 180000;     // the model is downloaded the first time a phrase is typed
 
 const results = {};
 
@@ -341,6 +348,25 @@ function photosAreTrue(report) {
   return true;
 }
 
+/** Runs inside the page. Reports the phrase in the middle of the board, if it is one the viewer typed. */
+function lookAtTypedPhrase() {
+  const app = window.neuroscape;
+  const centre = app.state.selected;
+  const report = { centre: centre >= 0 ? app.u.labels[centre] : null, middleLabels: [], savedKeys: [] };
+  report.isStoredItem = centre >= 0 && centre < app.u.baseCount;
+  for (const element of document.querySelectorAll('#labels div.sel')) {
+    if (element.style.display !== 'none') report.middleLabels.push(element.textContent);
+  }
+  // the vector of the phrase must be a unit vector, like every stored one
+  if (centre >= 0) {
+    let sumOfSquares = 0;
+    for (const value of app.u.space.vec(centre)) sumOfSquares += value * value;
+    report.vectorLength = Math.sqrt(sumOfSquares);
+  }
+  for (let n = 0; n < localStorage.length; n++) report.savedKeys.push(localStorage.key(n));
+  return report;
+}
+
 /** True if the board in `report` shows exactly the 8 most similar words, each at its true distance. */
 function boardIsTrue(report) {
   if (!report.neighbours || report.neighbours.length !== 8) return false;
@@ -585,6 +611,72 @@ await sleep(AFTER_CHOICE_MS);
 const linked = await page.evaluate(lookAtPage);
 check('a link that names a word shows that word and is not replaced by the first word',
   linked.chosen === 'ocean' && linked.litChips.join() === 'ocean', linked);
+
+// ------------------------------------------------------------ Fly mode on the F key
+await page.keyboard.press('f');
+const flyStart = await page.evaluate(() => ({ mode: window.neuroscape.rig.mode, at: window.neuroscape.camera.position.toArray() }));
+await page.keyboard.down('KeyW');
+await sleep(900);
+await page.keyboard.up('KeyW');
+await sleep(300);
+const flyEnd = await page.evaluate(() => ({ mode: window.neuroscape.rig.mode, at: window.neuroscape.camera.position.toArray() }));
+await page.keyboard.press('f');
+const flyOff = await page.evaluate(() => window.neuroscape.rig.mode);
+const flown = Math.hypot(flyEnd.at[0] - flyStart.at[0], flyEnd.at[1] - flyStart.at[1], flyEnd.at[2] - flyStart.at[2]);
+check('F switches Fly mode on, W moves the camera forward, F switches it off again',
+  flyStart.mode === 'fly' && flown > 10 && flyOff === 'orbit', { flyStart, flyEnd, flyOff, flown });
+
+// ------------------------------------------------------------ a typed phrase (downloads the CLIP model)
+await open('?mode=explore');
+await page.click('#q');
+await page.keyboard.type('volc');
+await sleep(300);
+const suggestions = await page.evaluate(() => {
+  const rows = [];
+  for (const row of document.querySelectorAll('#suggest .row')) rows.push(row.textContent);
+  return rows;
+});
+check('typing in the search box lists the stored words that match, and a last row that takes the text as typed',
+  suggestions[0].startsWith('volcano') && suggestions[suggestions.length - 1].includes('as typed'), suggestions);
+
+await page.evaluate(() => { document.getElementById('q').value = ''; });
+await page.keyboard.type(TYPED_PHRASE);
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => window.neuroscape.state.selected >= window.neuroscape.u.baseCount, { timeout: MODEL_WAIT_MS });
+await sleep(BOARD_SETTLE_MS + 600);
+const typedBoard = await page.evaluate(lookAtBoard);
+const typed = await page.evaluate(lookAtTypedPhrase);
+check('a typed phrase becomes the middle of the board; its 8 words are the stored words most similar to the vector made in the browser',
+  typed.centre === TYPED_PHRASE && !typed.isStoredItem && Math.abs(typed.vectorLength - 1) < 1e-4 && boardIsTrue(typedBoard), { typed, typedBoard });
+check('the middle of the board says that the phrase was computed in the browser',
+  typed.middleLabels.length === 1 && typed.middleLabels[0].includes(TYPED_PHRASE) && typed.middleLabels[0].includes(TYPED_NOTE), typed.middleLabels);
+const typedTrail = await page.evaluate(readTrail);
+
+await page.reload({ waitUntil: 'load' });
+await page.waitForFunction(() => window.neuroscape !== undefined, { timeout: 20000 });
+await sleep(500);
+const afterReload = await page.evaluate((phrase) => ({ found: window.neuroscape.u.find(phrase), extra: window.neuroscape.u.count - window.neuroscape.u.baseCount }), TYPED_PHRASE);
+check('a typed phrase is not saved: after a reload it is gone', afterReload.found === -1 && afterReload.extra === 0 && typed.savedKeys.length === 0, { afterReload, saved: typed.savedKeys, typedTrail });
+
+// ------------------------------------------------------------ ?lite uses the smaller model
+const requestedFiles = [];
+page.on('request', (request) => {
+  if (request.url().includes('.onnx')) requestedFiles.push(request.url().split('/').pop());
+});
+await open('?mode=explore&lite=1');
+const liteBoard = await page.evaluate(async () => {
+  const app = window.neuroscape;
+  const index = await app.choosePhrase('a red sports car');
+  const words = [];
+  for (const neighbour of app.state.neighbours) words.push(app.u.labels[neighbour.i]);
+  return { centre: app.u.labels[index], words };
+});
+let liteFilesOnly = requestedFiles.length > 0;
+for (const name of requestedFiles) {
+  if (!name.includes('quantized')) liteFilesOnly = false;
+}
+check('with ?lite the smaller (8-bit) model is downloaded, and a typed phrase still gets its 8 words',
+  liteFilesOnly && liteBoard.centre === 'a red sports car' && liteBoard.words.length === 8, { requestedFiles, liteBoard });
 
 check('no errors in the browser console', problems.length === 0, problems);
 

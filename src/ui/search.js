@@ -1,5 +1,5 @@
-// Search box: instant label matches, plus "ask the AI" semantic search that embeds
-// whatever was typed with CLIP running in the browser.
+// Search box: the stored words that match what is typed, and a last row that takes the
+// text exactly as typed. For that row the CLIP model runs in the browser.
 
 import { escapeHtml } from '../core/state.js';
 import { isImageKind } from '../scene/universe.js';
@@ -10,7 +10,7 @@ const MATCHES_SHOWN = 7;
 const HIDE_DELAY_MS = 120;           // the list stays a moment after the field loses focus, so a click on it still counts
 
 // The suggestions on screen, in order: [{ type: 'item', i } | { type: 'ai', query }].
-// The last one is always "ask the AI". `activeRow` is the highlighted one (-1 = none).
+// The last one is always "use it as typed". `activeRow` is the highlighted one (-1 = none).
 let rows = [];
 let activeRow = -1;
 
@@ -32,7 +32,7 @@ export function initSearch(app) {
       highlightActiveRow(box);
       event.preventDefault();
     } else if (event.key === 'Enter') {
-      // Enter takes the highlighted suggestion; without one it asks the AI
+      // Enter takes the highlighted suggestion; without one it takes the text as typed
       if (activeRow >= 0) chooseRow(app, input, box, activeRow);
       else chooseRow(app, input, box, rows.length - 1);
       event.preventDefault();
@@ -79,7 +79,7 @@ function renderSuggestions(app, input, box) {
   for (let n = 0; n < rows.length; n++) {
     const row = rows[n];
     if (row.type === 'ai') {
-      html += `<div class="row ai" data-n="${n}">✦ Ask the AI where “${escapeHtml(row.query)}” belongs<small>Enter</small></div>`;
+      html += `<div class="row ai" data-n="${n}">✦ Use “${escapeHtml(row.query)}” as typed: the AI model runs in your browser<small>Enter</small></div>`;
       continue;
     }
     const category = u.categories[u.cats[row.i]];
@@ -105,7 +105,7 @@ function highlightActiveRow(box) {
   }
 }
 
-/** Act on suggestion number n: go to that item, or run a semantic search for the typed text. */
+/** Act on suggestion number n: choose that stored word, or the text exactly as typed. */
 async function chooseRow(app, input, box, n) {
   const row = rows[n] ?? rows[rows.length - 1];
   if (!row) return;
@@ -116,7 +116,7 @@ async function chooseRow(app, input, box, n) {
     return;
   }
   try {
-    await app.semanticSearch(row.query);
+    await app.choosePhrase(row.query);
   } catch (err) {
     toast(`The AI model could not run: ${err.message}`);
   }

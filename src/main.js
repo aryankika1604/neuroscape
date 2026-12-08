@@ -158,7 +158,7 @@ async function applyModeLink(app, tour, params) {
     app.setMode('lens');
     await app.applyLens(from, to);
   }
-  if (params.get('q')) await app.semanticSearch(params.get('q'));
+  if (params.get('q')) await app.choosePhrase(params.get('q'));
   if (params.has('fly')) app.toggleFly();
   if (params.has('tour')) tour.start();
 }
