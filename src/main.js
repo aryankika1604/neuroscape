@@ -10,14 +10,32 @@ import { initContext } from './ui/context.js';
 import { initChrome, toast } from './ui/chrome.js';
 import { bus, state } from './core/state.js';
 
-const loading = document.getElementById('loading');
-const bar = document.getElementById('loadbar');
-const msg = document.getElementById('loadmsg');
+// A link with one of these parameters names something on the concept map, so it opens the map.
+const MAP_PARAMS = ['select', 'fusion', 'lens', 'q', 'layout', 'honesty', 'cat', 'tour', 'fly'];
+// A link with one of these parameters asks for a particular state of the LLM Lab.
+const LAB_PARAMS = ['trace', 'floor', 'layer', 'token', 'head', 'cut', 'compare', 'view', 'table', 'paths', 'attn'];
 
+const STATS_URL = 'https://cdn.jsdelivr.net/npm/stats.js@0.17.0/+esm';     // the frame-rate meter of ?debug
+const LOADING_FADE_MS = 900;         // the loading screen fades out for this long, then it is removed
+const INTRO_MS = 4300;               // a link is applied after the map's opening animation
+const LAYER_LINK_DELAY_MS = 1700;    // ?layer= waits until the move into Layers mode has finished
+const LAB_WAIT_TRIES = 100;          // wait up to 100 x 50 ms for the lab's first example to load
+const LAB_WAIT_MS = 50;
+
+const loading = document.getElementById('loading');
+const loadBar = document.getElementById('loadbar');
+const loadMessage = document.getElementById('loadmsg');
+
+/** Wait for a number of milliseconds. */
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/** Start the app: load the data, build everything, then open what the link asks for. */
 async function main() {
   const params = new URLSearchParams(location.search);
-  const data = await loadUniverse((f) => { bar.style.width = `${(f * 100).toFixed(0)}%`; });
-  msg.textContent = `${data.meta.nText.toLocaleString()} concepts · ${data.meta.nImage.toLocaleString()} images`;
+  const data = await loadUniverse(showProgress);
+  loadMessage.textContent = `${data.meta.nText.toLocaleString()} concepts · ${data.meta.nImage.toLocaleString()} images`;
 
   const app = new App(data, document.getElementById('scene'), document.getElementById('labels'));
   const tour = new Tour(app);
@@ -26,69 +44,103 @@ async function main() {
   initPanel(app);
   initSearch(app);
   initContext(app);
-  bus.on('added', (i) => toast(`“${app.u.labels[i]}” is now part of the map.`));
+  bus.on('added', (index) => toast(`“${app.u.labels[index]}” is now part of the map.`));
 
-  if (params.has('debug')) {
-    const { default: Stats } = await import('https://cdn.jsdelivr.net/npm/stats.js@0.17.0/+esm');
-    const stats = new Stats();
-    document.body.appendChild(stats.dom);
-    stats.dom.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:30';
-    bus.on('frame', () => stats.update());
-  }
+  if (params.has('debug')) await addFrameRateMeter();
   window.neuroscape = app;        // handy in the console: neuroscape.select(neuroscape.u.find('dog'))
 
   // The app opens on the LLM Lab. A link that names something on the concept map opens the map.
-  const mode = params.get('mode');
-  const onMap = (mode && mode !== 'llm') || MAP_PARAMS.some((k) => params.has(k)) || (params.has('layer') && mode !== 'llm');
-  const intro = !params.has('nointro');
-  app.start({ intro: onMap && intro, deferIntro: !onMap && intro });
+  const onMap = linkOpensMap(params);
+  const wantsIntro = !params.has('nointro');
+  app.start({ intro: onMap && wantsIntro, deferIntro: !onMap && wantsIntro });
   if (!onMap) app.setMode('llm');
   loading.classList.add('done');
-  setTimeout(() => loading.remove(), 900);
-  applyDeepLink(app, tour, params, onMap && intro ? 4300 : 0);
+  setTimeout(() => loading.remove(), LOADING_FADE_MS);
+  applyDeepLink(app, tour, params, onMap && wantsIntro ? INTRO_MS : 0);
 }
 
-const MAP_PARAMS = ['select', 'fusion', 'lens', 'q', 'layout', 'honesty', 'cat', 'tour', 'fly'];
+/** Move the loading bar. `fraction` runs from 0 to 1. */
+function showProgress(fraction) {
+  loadBar.style.width = `${(fraction * 100).toFixed(0)}%`;
+}
+
+/** ?debug: a small frames-per-second meter in the bottom left corner. */
+async function addFrameRateMeter() {
+  const { default: Stats } = await import(STATS_URL);
+  const stats = new Stats();
+  document.body.appendChild(stats.dom);
+  stats.dom.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:30';
+  bus.on('frame', () => stats.update());
+}
+
+/** True if the link names something on the concept map (otherwise the app opens on the LLM Lab). */
+function linkOpensMap(params) {
+  const mode = params.get('mode');
+  if (mode && mode !== 'llm') return true;
+  for (const name of MAP_PARAMS) {
+    if (params.has(name)) return true;
+  }
+  // layer= alone means the Layers mode of the map (with mode=llm it is another word for floor=)
+  if (params.has('layer') && mode !== 'llm') return true;
+  return false;
+}
 
 // A URL can open the app in a particular state, e.g.
 //   ?floor=9&trace=bank   ?mode=explore   ?select=dog   ?fusion=doctor,robot&alpha=0.5   ?mode=layers&layer=4
 //   ?layout=pca&honesty=1   ?lens=past,future   ?q=underwater research laboratory   ?tour=1
 function applyDeepLink(app, tour, params, delay) {
-  const u = app.u;
   setTimeout(async () => {
     try {
-      if (params.get('layout')) app.setLayout(params.get('layout'));
-      if (params.has('honesty')) app.setHonesty(true);
-      if (params.get('cat')) {
-        const c = u.categories.find((x) => x.slug === params.get('cat'));
-        if (c) app.setCategory(c.id);
-      }
-      if (params.get('select')) {
-        const i = u.find(params.get('select'));
-        if (i >= 0) app.select(i, { travel: true });
-      }
-      if (params.get('fusion')) {
-        const [a, b] = params.get('fusion').split(',').map((s) => u.find(s));
-        app.setMode('fusion');
-        if (a >= 0 && b >= 0) app.setFusion(a, b);
-        if (params.get('alpha')) app.setFusionAlpha(Number(params.get('alpha')));
-        if (params.has('ride')) app.playFusion();
-      }
-      if (params.get('mode')) app.setMode(params.get('mode'));
-      if (state.mode === 'llm') await openLab(app.lab, params);
-      if (params.get('layer') && params.get('mode') !== 'llm') { app.setMode('layers'); setTimeout(() => app.setLayer(Number(params.get('layer'))), 1700); }
-      if (params.get('lens')) {
-        const [a, b] = params.get('lens').split(',');
-        app.setMode('lens');
-        await app.applyLens(a, b);
-      }
-      if (params.get('q')) await app.semanticSearch(params.get('q'));
-      if (params.has('fly')) app.toggleFly();
-      if (params.has('tour')) tour.start();
+      applySelectionLink(app, params);
+      await applyModeLink(app, tour, params);
     } catch (err) {
       toast(err.message);
     }
   }, delay);
+}
+
+/** The parameters that choose what is shown on the map: layout=, honesty=, cat=, select=, fusion=. */
+function applySelectionLink(app, params) {
+  const u = app.u;
+  if (params.get('layout')) app.setLayout(params.get('layout'));
+  if (params.has('honesty')) app.setHonesty(true);
+  if (params.get('cat')) {
+    const category = u.categories.find((candidate) => candidate.slug === params.get('cat'));
+    if (category) app.setCategory(category.id);
+  }
+  if (params.get('select')) {
+    const index = u.find(params.get('select'));
+    if (index >= 0) app.select(index, { travel: true });
+  }
+  if (params.get('fusion')) {
+    // fusion=doctor,robot   optionally with alpha=0.5 (where on the path) and ride=1
+    const labels = params.get('fusion').split(',');
+    const first = u.find(labels[0]);
+    let second = -1;                       // a link with only one name blends nothing
+    if (labels.length > 1) second = u.find(labels[1]);
+    app.setMode('fusion');
+    if (first >= 0 && second >= 0) app.setFusion(first, second);
+    if (params.get('alpha')) app.setFusionAlpha(Number(params.get('alpha')));
+    if (params.has('ride')) app.playFusion();
+  }
+}
+
+/** The parameters that choose a mode or start something: mode=, the lab's own, layer=, lens=, q=, fly=, tour=. */
+async function applyModeLink(app, tour, params) {
+  if (params.get('mode')) app.setMode(params.get('mode'));
+  if (state.mode === 'llm') await openLab(app.lab, params);
+  if (params.get('layer') && params.get('mode') !== 'llm') {
+    app.setMode('layers');
+    setTimeout(() => app.setLayer(Number(params.get('layer'))), LAYER_LINK_DELAY_MS);
+  }
+  if (params.get('lens')) {
+    const [from, to] = params.get('lens').split(',');
+    app.setMode('lens');
+    await app.applyLens(from, to);
+  }
+  if (params.get('q')) await app.semanticSearch(params.get('q'));
+  if (params.has('fly')) app.toggleFly();
+  if (params.has('tour')) tour.start();
 }
 
 // Tower (default):  ?trace=capital&floor=24&token=4&compare=1&play=1  or  &story=1     (layer= means the same as floor=;
@@ -100,31 +152,61 @@ function applyDeepLink(app, tour, params, delay) {
 async function openLab(lab, params) {
   // Links written for the earlier view keep their meaning: its table and its paths only exist there.
   const view = params.get('view');
-  if (view === 'space' || view === 'raw' || view === 'centred' || params.has('table') || params.get('paths')) lab.setKind('space');
-  for (let tries = 0; tries < 100 && !lab.trace; tries++) await new Promise((r) => setTimeout(r, 50));
+  const wantsSpaceView = view === 'space' || view === 'raw' || view === 'centred' || params.has('table') || params.get('paths');
+  if (wantsSpaceView) lab.setKind('space');
+
+  // the lab loads its first example by itself; wait for it before changing anything
+  for (let tries = 0; tries < LAB_WAIT_TRIES && !lab.trace; tries++) await sleep(LAB_WAIT_MS);
   if (params.get('trace') && params.get('trace') !== lab.exampleId) await lab.loadExample(params.get('trace'));
-  const floor = params.get('floor') ?? params.get('layer');
+
   if (lab.kind === 'space') {
-    if (view === 'raw' || view === 'centred') lab.setView(view);
-    if (params.get('paths')) lab.setTrajectories(params.get('paths'));
-    if (params.has('attn')) lab.setAttention(true);
-    if (params.get('head')) lab.setHead(Number(params.get('head')) - 1);
-    if (params.has('table')) { lab.lensOpen = true; lab.renderLens(); lab.renderContext(); }
-  } else if (params.get('head')) lab.tower.setHead(Number(params.get('head')) - 1);     // attn= needs nothing: the tower always shows attention
+    applySpaceViewLink(lab, params, view);
+  } else if (params.get('head')) {
+    lab.tower.setHead(Number(params.get('head')) - 1);     // attn= needs nothing: the tower always shows attention
+  }
   if (params.get('token')) lab.select(Number(params.get('token')));
+  const floor = params.get('floor') ?? params.get('layer');
   if (floor !== null) lab.setLayer(Number(floor));
-  if (params.get('cut')) { const [layer, head] = params.get('cut').split('-').map(Number); await lab.removeHead(layer, head - 1); }
+  if (params.get('cut')) {
+    // cut=2-5 switches off head 5 on floor 2 (heads are counted from 1 in links, from 0 in the code)
+    const [layer, head] = params.get('cut').split('-').map(Number);
+    await lab.removeHead(layer, head - 1);
+  }
   if (params.has('compare')) lab.tower.setCompare(true);
-  if (params.has('story')) lab.tower.startStory();
-  else if (params.has('play')) lab.play();
-  // A plain visit (no link to a particular state): the default example plays by itself, once.
-  else if (lab.kind === 'tower' && !LAB_PARAMS.some((k) => params.has(k))) lab.tower.firstLook();
+
+  if (params.has('story')) {
+    lab.tower.startStory();
+  } else if (params.has('play')) {
+    lab.play();
+  } else if (lab.kind === 'tower' && !hasLabParam(params)) {
+    // A plain visit (no link to a particular state): the default example plays by itself, once.
+    lab.tower.firstLook();
+  }
 }
 
-const LAB_PARAMS = ['trace', 'floor', 'layer', 'token', 'head', 'cut', 'compare', 'view', 'table', 'paths', 'attn'];
+/** The parameters that only the space view of the lab understands. */
+function applySpaceViewLink(lab, params, view) {
+  if (view === 'raw' || view === 'centred') lab.setView(view);
+  if (params.get('paths')) lab.setTrajectories(params.get('paths'));
+  if (params.has('attn')) lab.setAttention(true);
+  if (params.get('head')) lab.setHead(Number(params.get('head')) - 1);
+  if (params.has('table')) {
+    lab.lensOpen = true;
+    lab.renderLens();
+    lab.renderContext();
+  }
+}
+
+/** True if the link asks for a particular state of the lab. */
+function hasLabParam(params) {
+  for (const name of LAB_PARAMS) {
+    if (params.has(name)) return true;
+  }
+  return false;
+}
 
 main().catch((err) => {
   console.error(err);
-  msg.textContent = err.message;
-  msg.style.color = '#ff8f8f';
+  loadMessage.textContent = err.message;
+  loadMessage.style.color = '#ff8f8f';
 });
