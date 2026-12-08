@@ -307,3 +307,16 @@ Every number below comes from running the real model; none is made up.
 - Some techniques are gone even though their topic stays: blending two word vectors along an arc (slerp), a camera that follows a curved path, turning nearby stars into lit spheres, colouring stars by how well the map keeps their neighbours, the blend between two layers, and the canvas texture for uploaded images.
 - Old links (`?fusion=`, `?lens=`, `?mode=layers`, `?layout=pca&honesty=1`, `?cat=`, `?tour=1` and so on) open the Related words tab like a plain link. They do not throw errors or show an error message.
 - The test file `e2e_words.mjs` now has 41 checks. New ones: the typed phrase, Fly on F, the smaller `?lite` model, the removed controls, the files no longer downloaded, and ten old links.
+
+## Related words, step 7: the ten-second test
+
+- New test file: `tools/tests/e2e_words_ten_seconds.mjs`. It opens the Related words tab in a real Chrome and then does nothing: no click, no key, no scroll.
+- Every quarter of a second it looks at the page and writes down when each thing first appears.
+- The line: "Pick a word. See what the AI thinks is related.".
+- A word in the middle ("dog", which the page picks by itself after two seconds), with its label inside the window.
+- 8 words around it, each with a label of the form "puppy 69%".
+- The order: going down the list from most to least similar, the distance from the middle never gets smaller. The test measures the distance between the two stars in the 3D scene, not on the screen, because the board is tilted.
+- The numbers: the test works out each similarity again from the two stored vectors, and checks that the distance is 30 × (1 − similarity).
+- All of it must be on screen together, with the words at rest, less than 10 seconds after the page starts to load. On this machine it takes about 4.2 seconds.
+- The test works with the plain static server, so it also covers the GitHub Pages version. It is part of `npm test`.
+- Found while running all tests after step 6: the Lab's strip of controls stayed on screen after switching to the Related words tab (the deleted file used to hide it). The Lab now hides its own strip when it closes.
