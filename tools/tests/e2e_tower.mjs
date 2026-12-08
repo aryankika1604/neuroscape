@@ -125,13 +125,13 @@ const open = await ev(() => {
   const shown = (id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).display !== 'none'; };
   return { tab: document.querySelector('#tabs .active').textContent, tabs: [...document.querySelectorAll('#tabs button')].map((b) => b.textContent).join(), lab: neuroscape.lab.active,
     search: shown('search'), tools: shown('modes'), chip: shown('model-chip'), upload: shown('btn-upload'), side: shown('labside'), lens: shown('lenstable'), panel: shown('panel'), hint: shown('hint'),
-    paragraphs: document.querySelectorAll('#context p, #ruler p, #panel p, #topbar p').length, universe: neuroscape.cloud.mesh.visible, introPending: neuroscape.introPending,
+    paragraphs: document.querySelectorAll('#context p, #ruler p, #panel p, #topbar p').length, universe: neuroscape.cloud.mesh.visible,
     strip: [...document.querySelector('#context .row.tower').children].map((e) => e.id).join(),
     inMore: [...document.querySelectorAll('#more-tower button[id], #more-tower select')].map((e) => e.id).join(), moreShown: !document.getElementById('more').hidden,
     rulerKey: document.querySelector('#ruler .key')?.textContent };
 });
 const openHints = await readHints();
-check('the page opens on the LLM Lab; "Concept map" is the second tab', open.tab === 'LLM Lab' && open.tabs === 'LLM Lab,Concept map' && open.lab && !open.universe, open);
+check('the page opens on the LLM Lab; "Related words" is the second tab', open.tab === 'LLM Lab' && open.tabs === 'LLM Lab,Related words' && open.lab && !open.universe, open);
 check('no side panels and no paragraphs in the main view; map tools are hidden', !open.side && !open.lens && !open.panel && !open.search && !open.tools && !open.chip && !open.upload && !open.hint && open.paragraphs === 0, open);
 check('visible controls: the example, floor down and up, Play. Nothing else', open.strip === 'tw-examples,tw-down,tw-floor,tw-up,tw-play', open.strip);
 check('Whole tower, Compare, the attention head and removing a head are in the More menu, which is closed', open.inMore === 'tw-whole,tw-compare,tw-head,tw-cut' && !open.moreShown, open);
@@ -641,8 +641,8 @@ await page.keyboard.press('p'); await sleep(400);
 // ------------------------------------------------------------ the two tabs
 await page.click('#tabs [data-mode=explore]'); await sleep(1300);
 const map = await ev(() => ({ mix: neuroscape.u.mix, lab: neuroscape.lab.active, tab: document.querySelector('#tabs .active').textContent, search: getComputedStyle(document.getElementById('search')).display !== 'none',
-  tools: getComputedStyle(document.getElementById('modes')).display !== 'none', ruler: document.getElementById('ruler').hidden, legend: document.getElementById('more-tower').hidden && document.getElementById('floor-key').hidden, cloud: neuroscape.cloud.mesh.visible, pending: neuroscape.introPending }));
-check('"Concept map" tab: the map appears with its opening animation, the tower and its controls go', map.mix > 0 && map.mix < 1 && !map.lab && map.tab === 'Concept map' && map.search && map.tools && map.ruler && map.legend && map.cloud && !map.pending, map);
+  tools: getComputedStyle(document.getElementById('modes')).display !== 'none', ruler: document.getElementById('ruler').hidden, legend: document.getElementById('more-tower').hidden && document.getElementById('floor-key').hidden, cloud: neuroscape.cloud.mesh.visible }));
+check('"Related words" tab: the map appears at once, the tower and its controls go', map.mix === 1 && !map.lab && map.tab === 'Related words' && map.search && map.tools && map.ruler && map.legend && map.cloud, map);
 await sleep(4200);
 await page.click('#tabs [data-mode=llm]'); await sleep(2600);
 check('"LLM Lab" tab returns to the tower with the same trace', await ev(() => neuroscape.lab.active && neuroscape.lab.kind === 'tower' && neuroscape.lab.tower.scene.group.visible && neuroscape.lab.exampleId === 'bank' && document.body.classList.contains('lab') && Math.abs(neuroscape.camera.fov - 28) < 0.5));

@@ -7,6 +7,7 @@ import { Lab } from './lab/lab.js';
 import { initPanel } from './ui/panel.js';
 import { initSearch } from './ui/search.js';
 import { initContext } from './ui/context.js';
+import { initWords, startFirstLook } from './ui/words.js';
 import { initChrome, toast } from './ui/chrome.js';
 import { bus, state } from './core/state.js';
 
@@ -17,7 +18,6 @@ const LAB_PARAMS = ['trace', 'floor', 'layer', 'token', 'head', 'cut', 'compare'
 
 const STATS_URL = 'https://cdn.jsdelivr.net/npm/stats.js@0.17.0/+esm';     // the frame-rate meter of ?debug
 const LOADING_FADE_MS = 900;         // the loading screen fades out for this long, then it is removed
-const INTRO_MS = 4300;               // a link is applied after the map's opening animation
 const LAYER_LINK_DELAY_MS = 1700;    // ?layer= waits until the move into Layers mode has finished
 const LAB_WAIT_TRIES = 100;          // wait up to 100 x 50 ms for the lab's first example to load
 const LAB_WAIT_MS = 50;
@@ -44,19 +44,20 @@ async function main() {
   initPanel(app);
   initSearch(app);
   initContext(app);
+  initWords(app);
   bus.on('added', (index) => toast(`“${app.u.labels[index]}” is now part of the map.`));
 
   if (params.has('debug')) await addFrameRateMeter();
   window.neuroscape = app;        // handy in the console: neuroscape.select(neuroscape.u.find('dog'))
 
-  // The app opens on the LLM Lab. A link that names something on the concept map opens the map.
+  // The app opens on the LLM Lab. A link that names something on the Related words tab opens that tab.
   const onMap = linkOpensMap(params);
-  const wantsIntro = !params.has('nointro');
-  app.start({ intro: onMap && wantsIntro, deferIntro: !onMap && wantsIntro });
+  app.start({ onMap });
   if (!onMap) app.setMode('llm');
+  if (isPlainMapLink(params)) startFirstLook(app);
   loading.classList.add('done');
   setTimeout(() => loading.remove(), LOADING_FADE_MS);
-  applyDeepLink(app, tour, params, onMap && wantsIntro ? INTRO_MS : 0);
+  applyDeepLink(app, tour, params);
 }
 
 /** Move the loading bar. `fraction` runs from 0 to 1. */
@@ -84,6 +85,15 @@ function linkOpensMap(params) {
   return false;
 }
 
+/** True for ?mode=explore with nothing else named: the tab opens with no word chosen yet. */
+function isPlainMapLink(params) {
+  if (params.get('mode') !== 'explore') return false;
+  for (const name of MAP_PARAMS) {
+    if (params.has(name)) return false;
+  }
+  return !params.has('layer');
+}
+
 /**
  * layer= has two meanings. In a link to the lab (mode=llm, or any other lab parameter such as view= or trace=)
  * it is another word for floor=. On its own it means the Layers mode of the map.
@@ -100,15 +110,13 @@ function layerMeansMapLayer(params) {
 // A URL can open the app in a particular state, e.g.
 //   ?floor=9&trace=bank   ?mode=explore   ?select=dog   ?fusion=doctor,robot&alpha=0.5   ?mode=layers&layer=4
 //   ?layout=pca&honesty=1   ?lens=past,future   ?q=underwater research laboratory   ?tour=1
-function applyDeepLink(app, tour, params, delay) {
-  setTimeout(async () => {
-    try {
-      applySelectionLink(app, params);
-      await applyModeLink(app, tour, params);
-    } catch (err) {
-      toast(err.message);
-    }
-  }, delay);
+async function applyDeepLink(app, tour, params) {
+  try {
+    applySelectionLink(app, params);
+    await applyModeLink(app, tour, params);
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
 /** The parameters that choose what is shown on the map: layout=, honesty=, cat=, select=, fusion=. */

@@ -234,3 +234,16 @@ Every number below comes from running the real model; none is made up.
 - Click "Same word, two meanings", then Play. The meter between the two "bank" tiles goes from 100% to 53% and back to 80%.
 - Open More → Remove a head → floor 1, head 4. The answer "Tokyo" is gone. The row behind shows the model before the change.
 - Still to be written by the team, not by the tool: who did what, and how AI tools were used (README, report, ATTRIBUTION.md), plus the names and the link to the live page.
+
+## Related words, step 1: the first look
+
+- The second tab is now called "Related words". The old name was "Concept map".
+- When the tab opens it shows one line, "Pick a word. See what the AI thinks is related.", the search box, and five words to try.
+- The five words are dog, ocean, coffee, piano and bicycle. They are everyday things from five different groups (animals, nature, food, music, sport).
+- Each of the five has at least four photos that are similar enough to count (20% or more), and eight nearest words that are easy to read. A test measures this from the stored vectors.
+- If the viewer does nothing for two seconds, the first word (dog) is chosen. Any click, key or scroll before that stops it, and then the viewer chooses.
+- A link that names a word, such as `?select=ocean`, shows that word and does not wait.
+- The opening animation of the map (all stars flying out of one point) is gone. It took over four seconds, and the point of this tab is now to show an answer quickly.
+- The map turns slowly when the tab opens, until the viewer touches it.
+- What a chosen word looks like has not changed yet: it still shows the old sun, planets and side panel. Step 2 replaces that with the board.
+- The new test file is `tools/tests/e2e_words.mjs` (11 checks). It is part of `npm test`.

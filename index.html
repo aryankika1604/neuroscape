@@ -33,11 +33,11 @@
     <div class="brand"><b>NEUROSCAPE</b></div>
     <nav id="tabs" role="tablist" aria-label="Views">
       <button data-mode="llm" role="tab" class="active" title="Inside a small language model: one floor per layer">LLM Lab</button>
-      <button data-mode="explore" role="tab" title="How an image-and-text model arranges 2,800 words and pictures">Concept map</button>
+      <button data-mode="explore" role="tab" title="Pick a word and see which words an image-and-text model finds related">Related words</button>
     </nav>
     <div id="search" class="map-only" role="search">
       <input id="q" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Search any idea, e.g. “underwater research laboratory”" aria-label="Search concepts">
+             placeholder="Type a word, or any phrase" aria-label="Pick a word">
       <div id="suggest" hidden></div>
     </div>
     <div class="top-actions">
@@ -60,6 +60,11 @@
       <input id="file" type="file" accept="image/*" hidden>
     </div>
   </header>
+
+  <section id="words" class="map-only" hidden>
+    <div id="words-line" role="heading" aria-level="2">Pick a word. See what the AI thinks is related.</div>
+    <div id="words-chips" role="group" aria-label="Words to try"></div>
+  </section>
 
   <aside id="panel" hidden></aside>
 

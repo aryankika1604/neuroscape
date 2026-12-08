@@ -2,7 +2,7 @@
 // runs the frame loop. UI modules call into this; scene modules know nothing about the DOM.
 
 import * as THREE from 'three';
-import { bus, state, easeOut, clamp01 } from './core/state.js';
+import { bus, state, clamp01 } from './core/state.js';
 import { createRenderer } from './core/renderer.js';
 import { Universe, KIND, STATE, isImageKind } from './scene/universe.js';
 import { ConceptCloud } from './scene/conceptCloud.js';
@@ -27,10 +27,6 @@ const MAX_LINKS = 16;                        // arcs drawn from a selected conce
 // Frame loop
 const MAX_FRAME_SECONDS = 0.1;               // a long pause (another tab was in front) counts as one tenth of a second
 const UNIFORM_FOLLOW_RATE = 5;               // how quickly dimming, honesty colours and image fading follow their targets
-
-// Opening animation
-const INTRO_BALL_RADIUS = 2;
-const INTRO_SECONDS = 4.2;
 
 // Pointer
 const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
@@ -105,7 +101,6 @@ export class App {
     this.clock = new THREE.Clock();
     this.time = 0;
     this.bloomOn = true;
-    this.introPending = false;
     this.lab = null;                              // LLM Lab (src/lab/lab.js), attached by main.js
 
     this._bindPointer();
@@ -141,34 +136,11 @@ export class App {
 
   // ------------------------------------------------------------------ boot
 
-  /**
-   * intro       play the concept map's opening now
-   * deferIntro  the app opens on the LLM Lab; play the opening the first time the map is shown
-   */
-  start({ intro = true, deferIntro = false } = {}) {
-    if (intro) this._bigBang();
-    this.introPending = deferIntro;
+  /** Start drawing. `onMap` is true when the page opens on the Related words tab and not on the LLM Lab. */
+  start({ onMap = false } = {}) {
+    if (onMap) this.rig.autoRotate = true;       // the map turns slowly until the viewer touches it
     this._restoreUserItems();
     requestAnimationFrame(this._loop);
-  }
-
-  /** Big bang: everything starts in a tiny ball and expands into the layout. */
-  _bigBang() {
-    const u = this.u;
-    this.introPending = false;
-    for (let i = 0; i < u.count; i++) {
-      // A random point inside a ball, evenly spread. The cube root keeps points from crowding
-      // at the centre, and acos(2r - 1) keeps them from crowding at the poles.
-      const radius = INTRO_BALL_RADIUS * Math.cbrt(Math.random());
-      const around = Math.random() * Math.PI * 2;                 // angle around the vertical axis
-      const fromPole = Math.acos(2 * Math.random() - 1);          // angle down from the top
-      const x = radius * Math.sin(fromPole) * Math.cos(around);
-      const y = radius * Math.cos(fromPole);
-      const z = radius * Math.sin(fromPole) * Math.sin(around);
-      u.cur.set([x, y, z], i * 3);
-    }
-    u.morphTo(u.layouts.umap, INTRO_SECONDS, easeOut);
-    this.rig.autoRotate = true;
   }
 
   /** One frame: move everything forward by the time that has passed, then draw. */
@@ -429,7 +401,7 @@ export class App {
     state.mode = mode;
     const u = this.u;
 
-    this._leaveMode(previous, mode);
+    this._leaveMode(previous);
     // Layers and Lens put the items somewhere else: go back to the chosen layout,
     // unless the new mode has positions of its own.
     const hadOwnPositions = previous === 'layers' || previous === 'lens';
@@ -448,8 +420,8 @@ export class App {
     bus.emit('mode', mode);
   }
 
-  /** Undo what the previous mode had set up. `next` is the mode we are going to. */
-  _leaveMode(previous, next) {
+  /** Undo what the previous mode had set up. */
+  _leaveMode(previous) {
     if (previous === 'fusion') {
       this.stopFusionRide();
       this.fusion.group.visible = false;
@@ -469,8 +441,7 @@ export class App {
       this.lab.exit();
       this._showUniverse(true);
       this.rig.reset();
-      if (this.introPending && next === 'explore') this._bigBang();    // first look at the map
-      this.introPending = false;
+      this.rig.autoRotate = true;                // the map turns slowly until the viewer touches it
     }
   }
 

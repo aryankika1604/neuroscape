@@ -27,17 +27,14 @@ const check = (name, ok, detail = '') => { results[name] = ok ? 'PASS' : `FAIL $
 // Fusion, Lens and the Tour live in the "More" menu
 const more = async (selector) => { await page.click('#btn-more'); await sleep(150); await page.click(selector); };
 
-// ---- 1. intro plays and ends in the UMAP layout
+// ---- 1. the map tab opens (its first look, where a word is chosen after two seconds, is tested in e2e_words.mjs)
 await page.goto(`${BASE}/index.html?mode=explore`, { waitUntil: 'load' });       // the app opens on the LLM Lab; this link opens the map
+await sleep(500);
+await page.keyboard.press('Shift');                                              // any key: the page does not choose a word by itself
 await sleep(1200);
-await page.screenshot({ path: `${shots}e2e-intro.png` });
-const midMix = await ev(() => neuroscape.u.mix);
-await sleep(4200);
-const endMix = await ev(() => neuroscape.u.mix);
-check('intro morph', midMix > 0 && midMix < 1 && endMix === 1, `${midMix} -> ${endMix}`);
 const tab = await ev(() => ({ mode: document.querySelector('#tabs .active').textContent, lab: document.body.classList.contains('lab'), search: getComputedStyle(document.getElementById('search')).display, tools: getComputedStyle(document.getElementById('modes')).display,
   toolbar: [...document.querySelectorAll('#modes [data-mode]')].map((b) => b.textContent).join(), more: [...document.querySelectorAll('#more > button')].map((b) => b.textContent).join() }));
-check('a link to the map opens the "Concept map" tab; Fusion and Lens are under More', tab.mode === 'Concept map' && !tab.lab && tab.search !== 'none' && tab.tools !== 'none' && tab.toolbar === 'Explore,Layers' && tab.more === 'Space view,Your text,Fusion,Lens,Tour', JSON.stringify(tab));
+check('a link to the map opens the "Related words" tab; Fusion and Lens are under More', tab.mode === 'Related words' && !tab.lab && tab.search !== 'none' && tab.tools !== 'none' && tab.toolbar === 'Explore,Layers' && tab.more === 'Space view,Your text,Fusion,Lens,Tour', JSON.stringify(tab));
 
 // ---- 2. real click selects the star under the cursor; dblclick travels
 const target = await ev(() => {
