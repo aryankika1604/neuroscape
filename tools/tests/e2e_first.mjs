@@ -194,6 +194,17 @@ const thirdLink = await ev(() => {
 const errorsAfter = logs.filter((line) => line.startsWith('[pageerror]')).length;
 check('a link to a word in the third sentence of the bank example still works: that sentence becomes the second row', thirdLink.rows === '0,2' && thirdLink.selected === 21 && thirdLink.sentence === 2 && errorsAfter === errorsBefore, { thirdLink, errorsBefore, errorsAfter });
 
+// The link the README gives for the earlier Space view. Its layer= means the floor; it must not open the concept map.
+await open('?view=space&trace=capital&layer=24');
+await sleep(2500);
+const spaceLink = await ev(() => {
+  const lab = neuroscape.lab;
+  const activeTab = document.querySelector('#tabs button.active');
+  return { tab: activeTab.dataset.mode, kind: lab.kind, example: lab.exampleId, layer: lab.layer };
+});
+const spaceLinkIsRight = spaceLink.tab === 'llm' && spaceLink.kind === 'space' && spaceLink.example === 'capital' && spaceLink.layer === 24;
+check('the link ?view=space&trace=capital&layer=24 opens the Space view of the Lab on floor 24', spaceLinkIsRight, spaceLink);
+
 await open('?trace=capital&story=1'); await sleep(1200);
 const linked = await look();
 check('?story=1 (and ?play=1) start the full ride', linked.story && linked.story.last === 3 && linked.riding, linked);

@@ -213,7 +213,7 @@ The concept map adds: a point cloud with hand-written size attenuation, one "mor
 - The model has 16 heads of width 128, so 2,048 numbers before they are mapped back to 1,024, with no bias. These sizes are read from the loaded model, not assumed.
 - The attention output is exactly the sum of the 16 heads' parts. Removing a head removes exactly its part and nothing else. Floors below it are identical bit for bit.
 
-Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **207 checks** pass (116 for the tower, 31 for the first look and the links, 6 for the first ten seconds, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max.
+Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **208 checks** pass (116 for the tower, 32 for the first look and the links, 6 for the first ten seconds, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max.
 
 - `e2e_ten_seconds.mjs` opens the page and touches nothing. Within 10 seconds the page must show the question, the sentence and the model's final guess. On this machine it takes about 6.6 seconds.
 - The tower tests also pass against a plain static server with no model running (111 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 tools/serve.py --port 8765`.
