@@ -52,7 +52,7 @@ Two ideas to know first:
 - It checks that each file has the right size, that no number is missing or infinite, that vectors have length 1, that layouts have the expected size, and that every photo has a tile, a preview and a credit with a free licence.
 - It also picks 50 items at random, finds the most similar item for each from scratch, and compares that with what is stored.
 - `check_related_words` checks the board: for every one of the 2,226 words it works out the 8 most similar words again and compares them with the stored neighbour table, checks that every similarity fits the board's scale (between 0 and 1), and that the 8 are in order.
-- `check_related_photos` checks the photo row: how many words have 3, fewer or no photos above the 20% cut-off, that a word's best photo is much less similar than its nearest word (the reason photos are not put on the board), and that each of the five start words is a stored word with at least two photos.
+- `check_related_photos` is about the photo row. It prints how many words have 3, fewer or no photos above the 20% cut-off (for information), and checks that a word's best photo is much less similar than its nearest word (the reason photos are not put on the board), and that each of the five start words is a stored word with at least two photos.
 - Each check prints `ok` or `FAIL`. If anything failed, the script ends with an error, so a broken build is noticed.
 - Idea to know first: the binary files are just long rows of numbers with no header. `universe.json` is the only place that says how to read them, so the two must always agree.
 

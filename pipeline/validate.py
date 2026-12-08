@@ -149,8 +149,8 @@ def check_related_photos(universe, embeddings, text_count):
     passing = (similarity >= PHOTO_CUT_OFF).sum(axis=1)          # photos above the cut-off, for every word
     with_none = int((passing == 0).sum())
     with_full_row = int((passing >= PHOTOS_SHOWN).sum())
-    check(with_none + with_full_row <= text_count,
-          f"photo row: {with_full_row} words have a full row of {PHOTOS_SHOWN} photos, "
+    # for information only (nothing here can be wrong): how full the photo rows are
+    print(f"  info  photo row: {with_full_row} words have a full row of {PHOTOS_SHOWN} photos, "
           f"{text_count - with_none - with_full_row} have 1 or 2, {with_none} have none")
 
     # Why photos are not placed on the board: a word's best photo is much less similar than its nearest word.

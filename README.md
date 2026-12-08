@@ -164,6 +164,7 @@ A typed phrase downloads the CLIP text model once (about 127 MB). Add `?lite` to
 - The vocabulary is small (2,226 words that we chose), so "most similar" means "most similar among those".
 - The model's idea of "similar" is not only about meaning. The board for "gravity" holds "relativity" and "physics", but also "bravery" and "creativity", which look like it more than they mean the same. We show what the model gives.
 - For a typed phrase the numbers come from a vector made in your browser, not from a stored one. They are real model outputs, but the data checker cannot check them in advance.
+- The labels are arranged for the view a board opens in. If the view turns a long way (by itself after about half a minute, or by dragging), some labels can cover each other. Click the word again, in the five words or in the trail, to get the opening view back.
 
 ## Links that open a certain view
 
@@ -255,9 +256,10 @@ The Lab's earlier Space view (More menu) still shows two more things: spheres li
 
 - For every one of the 2,226 words, the 8 most similar words worked out from the stored vectors are the same as in the stored neighbour table (2,226 of 2,226).
 - Every similarity that a board can show fits its scale: the lowest is 0.159 and the highest 0.920. On every board the 8 words are in order, most similar first.
-- The photo row: 549 words have 3 photos above the 20% cut-off, 493 have 1 or 2, and 1,184 have none (those show no row).
 - Words and photos are on different scales: a word's best photo has a median similarity of 0.19, its nearest word 0.50. This is why photos are not put on the board.
 - Each of the five start words is a stored word with at least two photos above the cut-off (dog 4, ocean 14, coffee 5, piano 4, bicycle 6).
+
+It also prints, for information, how full the photo rows are: 549 words have 3 photos above the 20% cut-off, 493 have 1 or 2, and 1,184 have none (those show no row).
 
 Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **231 checks** pass (116 for the tower, 32 for the first look and the links, 6 for the first ten seconds, 28 for the Space view, 42 for Related words, 7 for its first ten seconds), at 60 frames per second on an Apple M4 Max.
 
