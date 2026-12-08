@@ -18,6 +18,7 @@ import socket
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent   # the project folder
 DEFAULT_PORT = 8000
+WAITING_CONNECTIONS = 128                               # how many new connections may wait to be answered
 PORT_PROBE_SECONDS = 0.3                                # how long to wait when testing a port
 LOCALHOST_ADDRESSES = ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1"))
 
@@ -45,6 +46,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().log_message(fmt, *args)
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """The server. It differs from the standard one only in how many connections may wait.
+
+    When the page loads, the browser asks for about 60 files almost at once, each on a new
+    connection. The standard server lets only 5 wait; the rest are refused, one file is then
+    missing and the page stays on "Loading". A longer line fixes that.
+    """
+
+    request_queue_size = WAITING_CONNECTIONS
+
+
 def port_in_use(port: int) -> bool:
     """Is any server already answering on this port, on either localhost address?"""
     for family, host in LOCALHOST_ADDRESSES:
@@ -66,7 +78,7 @@ def main():
     args = parser.parse_args()
     if port_in_use(args.port):
         raise SystemExit(f"Port {args.port} is already in use (another server is running). Stop it first, or pass --port.")
-    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with Server(("127.0.0.1", args.port), Handler) as server:
         print(f"NeuroScape (recorded examples only): http://127.0.0.1:{args.port}")
         server.serve_forever()
 
