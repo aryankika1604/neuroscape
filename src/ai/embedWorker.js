@@ -1,58 +1,78 @@
 // Runs CLIP in the browser, off the main thread, with transformers.js (ONNX Runtime Web).
 // The text and vision towers are separate downloads and each is loaded only when first needed.
 //
+// Messages in (from embedClient.js), each with an id:  config, warm, text, image.
+// Messages out:  { id, ok, vec } or { id, ok: false, error } as the answer to one message,
+// and { type: 'progress', part, loaded, total } while a download is running.
+//
 // Import maps do not apply inside workers, so the library is imported by full URL.
 
 import {
   AutoTokenizer, AutoProcessor, CLIPTextModelWithProjection, CLIPVisionModelWithProjection, RawImage,
 } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
 
-let MODEL = 'Xenova/clip-vit-base-patch32';
+let modelName = 'Xenova/clip-vit-base-patch32';
 // Half-precision weights reproduce the offline PyTorch vectors (cosine 1.000 for text, 0.99 for
 // images). The 8-bit weights are half the download but only reach about 0.93 in the browser,
 // so they are offered as an opt-in "lite" mode (?lite in the URL) rather than the default.
-let DTYPE = 'fp16';
+let weightType = 'fp16';
 const DEVICE = 'wasm';
-let text = null;      // Promise<{ tokenizer, model }>
-let vision = null;    // Promise<{ processor, model }>
+let text = null;      // Promise<{ tokenizer, model }>, once the text tower has been asked for
+let vision = null;    // Promise<{ processor, model }>, once the vision tower has been asked for
 
-function progress(part) {
-  const files = new Map();
-  return (p) => {
-    if (p.status !== 'progress' || !p.total) return;
-    files.set(p.file, [p.loaded, p.total]);
-    let loaded = 0, total = 0;
-    for (const [l, t] of files.values()) { loaded += l; total += t; }
+/**
+ * Make the function that the library calls while it downloads the files of one tower
+ * (`part` is 'text' or 'vision'). It adds up all files and reports the total to the page.
+ */
+function progressReporter(part) {
+  const files = new Map();      // file name -> [bytes loaded, bytes in all]
+  function report(event) {
+    if (event.status !== 'progress' || !event.total) return;
+    files.set(event.file, [event.loaded, event.total]);
+    let loaded = 0;
+    let total = 0;
+    for (const [fileLoaded, fileTotal] of files.values()) {
+      loaded += fileLoaded;
+      total += fileTotal;
+    }
     self.postMessage({ type: 'progress', part, loaded, total });
-  };
+  }
+  return report;
 }
 
+/** The text tower. The download starts on the first call; later calls get the same promise. */
 function loadText() {
-  text ??= (async () => {
-    const progress_callback = progress('text');
-    const tokenizer = await AutoTokenizer.from_pretrained(MODEL, { progress_callback });
-    const model = await CLIPTextModelWithProjection.from_pretrained(MODEL, { dtype: DTYPE, device: DEVICE, progress_callback });
-    return { tokenizer, model };
-  })();
+  if (!text) text = downloadText();
   return text;
 }
 
+async function downloadText() {
+  const progress_callback = progressReporter('text');
+  const tokenizer = await AutoTokenizer.from_pretrained(modelName, { progress_callback });
+  const model = await CLIPTextModelWithProjection.from_pretrained(modelName, { dtype: weightType, device: DEVICE, progress_callback });
+  return { tokenizer, model };
+}
+
+/** The vision tower, loaded in the same way. */
 function loadVision() {
-  vision ??= (async () => {
-    const progress_callback = progress('vision');
-    const processor = await AutoProcessor.from_pretrained(MODEL, { progress_callback });
-    const model = await CLIPVisionModelWithProjection.from_pretrained(MODEL, { dtype: DTYPE, device: DEVICE, progress_callback });
-    return { processor, model };
-  })();
+  if (!vision) vision = downloadVision();
   return vision;
 }
 
-function unit(v) {
-  let s = 0;
-  for (let i = 0; i < v.length; i++) s += v[i] * v[i];
-  s = Math.sqrt(s) || 1;
-  const out = new Float32Array(v.length);
-  for (let i = 0; i < v.length; i++) out[i] = v[i] / s;
+async function downloadVision() {
+  const progress_callback = progressReporter('vision');
+  const processor = await AutoProcessor.from_pretrained(modelName, { progress_callback });
+  const model = await CLIPVisionModelWithProjection.from_pretrained(modelName, { dtype: weightType, device: DEVICE, progress_callback });
+  return { processor, model };
+}
+
+/** A copy of the vector scaled to length 1 (L2-normalised): every number is divided by the length. */
+function unit(vector) {
+  let length = 0;
+  for (let i = 0; i < vector.length; i++) length += vector[i] * vector[i];
+  length = Math.sqrt(length) || 1;
+  const out = new Float32Array(vector.length);
+  for (let i = 0; i < vector.length; i++) out[i] = vector[i] / length;
   return out;
 }
 
@@ -60,17 +80,21 @@ function unit(v) {
 // average, L2-normalise again.
 async function embedText(query, templates) {
   const { tokenizer, model } = await loadText();
-  const inputs = tokenizer(templates.map((t) => t.replace('{}', query)), { padding: true, truncation: true });
+  // a template is a sentence with a gap, such as "a photo of {}"; the phrase goes into the gap
+  const sentences = templates.map((template) => template.replace('{}', query));
+  const inputs = tokenizer(sentences, { padding: true, truncation: true });
   const { text_embeds } = await model(inputs);
-  const [n, d] = text_embeds.dims;
-  const acc = new Float32Array(d);
-  for (let r = 0; r < n; r++) {
-    const row = unit(text_embeds.data.subarray(r * d, (r + 1) * d));
-    for (let i = 0; i < d; i++) acc[i] += row[i];
+  const [rowCount, dim] = text_embeds.dims;       // one row of `dim` numbers per sentence
+  const sum = new Float32Array(dim);
+  for (let r = 0; r < rowCount; r++) {
+    const row = unit(text_embeds.data.subarray(r * dim, (r + 1) * dim));
+    for (let i = 0; i < dim; i++) sum[i] += row[i];
   }
-  return unit(acc);
+  // the sum points the same way as the average, so scaling it to length 1 gives the same result
+  return unit(sum);
 }
 
+/** Embed one image (a File or Blob) with the vision tower. */
 async function embedImage(blob) {
   const { processor, model } = await loadVision();
   const image = await RawImage.fromBlob(blob);
@@ -78,14 +102,30 @@ async function embedImage(blob) {
   return unit(image_embeds.data);
 }
 
-self.onmessage = async ({ data }) => {
+/** Answer one message from the page. */
+async function handleMessage(event) {
+  const data = event.data;
   const { id, type } = data;
   try {
-    if (type === 'config') { MODEL = data.model; DTYPE = data.dtype ?? DTYPE; self.postMessage({ id, ok: true }); return; }
-    if (type === 'warm') { await loadText(); self.postMessage({ id, ok: true }); return; }
-    const vec = type === 'text' ? await embedText(data.query, data.templates) : await embedImage(data.blob);
+    if (type === 'config') {
+      modelName = data.model;
+      weightType = data.dtype ?? weightType;
+      self.postMessage({ id, ok: true });
+      return;
+    }
+    if (type === 'warm') {
+      await loadText();
+      self.postMessage({ id, ok: true });
+      return;
+    }
+    let vec;
+    if (type === 'text') vec = await embedText(data.query, data.templates);
+    else vec = await embedImage(data.blob);
+    // the vector's memory is handed over to the page, not copied
     self.postMessage({ id, ok: true, vec }, [vec.buffer]);
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err?.message ?? err) });
   }
-};
+}
+
+self.onmessage = handleMessage;
