@@ -1,70 +1,123 @@
 // Search box: instant label matches, plus "ask the AI" semantic search that embeds
 // whatever was typed with CLIP running in the browser.
 
-import { escapeHtml as esc } from '../core/state.js';
+import { escapeHtml } from '../core/state.js';
 import { isImageKind } from '../scene/universe.js';
 import { toast } from './chrome.js';
 
+const MATCHES_WANTED = 8;            // stop looking after this many labels of each kind have matched
+const MATCHES_SHOWN = 7;
+const HIDE_DELAY_MS = 120;           // the list stays a moment after the field loses focus, so a click on it still counts
+
+// The suggestions on screen, in order: [{ type: 'item', i } | { type: 'ai', query }].
+// The last one is always "ask the AI". `activeRow` is the highlighted one (-1 = none).
+let rows = [];
+let activeRow = -1;
+
+/** Connect the search field and its list of suggestions to the app. */
 export function initSearch(app) {
   const input = document.getElementById('q');
   const box = document.getElementById('suggest');
-  const u = app.u;
-  let rows = [];      // [{ type: 'item', i } | { type: 'ai', query }]
-  let active = -1;
 
-  function matches(query) {
-    const q = query.toLowerCase();
-    const starts = [], contains = [];
-    for (let i = 0; i < u.count && starts.length < 8; i++) {
-      if (isImageKind(u.kind[i])) continue;
-      const l = u.labels[i].toLowerCase();
-      if (l.startsWith(q)) starts.push(i);
-      else if (contains.length < 8 && l.includes(q)) contains.push(i);
+  input.addEventListener('input', () => renderSuggestions(app, input, box));
+  input.addEventListener('focus', () => renderSuggestions(app, input, box));
+  input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, HIDE_DELAY_MS));
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      activeRow = Math.min(rows.length - 1, activeRow + 1);
+      highlightActiveRow(box);
+      event.preventDefault();
+    } else if (event.key === 'ArrowUp') {
+      activeRow = Math.max(-1, activeRow - 1);
+      highlightActiveRow(box);
+      event.preventDefault();
+    } else if (event.key === 'Enter') {
+      // Enter takes the highlighted suggestion; without one it asks the AI
+      if (activeRow >= 0) chooseRow(app, input, box, activeRow);
+      else chooseRow(app, input, box, rows.length - 1);
+      event.preventDefault();
+    } else if (event.key === 'Escape') {
+      input.blur();
     }
-    starts.sort((a, b) => u.labels[a].length - u.labels[b].length);
-    return [...starts, ...contains].slice(0, 7);
-  }
-
-  function render() {
-    const query = input.value.trim();
-    if (!query) { box.hidden = true; rows = []; return; }
-    rows = matches(query).map((i) => ({ type: 'item', i }));
-    rows.push({ type: 'ai', query });
-    active = rows.length > 1 && u.labels[rows[0].i].toLowerCase() === query.toLowerCase() ? 0 : -1;
-    box.innerHTML = rows.map((r, n) => {
-      if (r.type === 'ai') return `<div class="row ai" data-n="${n}">✦ Ask the AI where “${esc(r.query)}” belongs<small>Enter</small></div>`;
-      const cat = u.categories[u.cats[r.i]];
-      return `<div class="row${n === active ? ' on' : ''}" data-n="${n}"><span class="dot" style="color:${cat.color}"></span>${esc(u.labels[r.i])}<small>${esc(cat.name)}</small></div>`;
-    }).join('');
-    box.hidden = false;
-    box.querySelectorAll('.row').forEach((el) => el.addEventListener('mousedown', (e) => { e.preventDefault(); choose(Number(el.dataset.n)); }));
-  }
-
-  function highlight() {
-    box.querySelectorAll('.row').forEach((el, n) => el.classList.toggle('on', n === active));
-  }
-
-  async function choose(n) {
-    const r = rows[n] ?? rows[rows.length - 1];
-    if (!r) return;
-    box.hidden = true;
-    input.blur();
-    if (r.type === 'item') { app.select(r.i, { travel: true }); return; }
-    try {
-      await app.semanticSearch(r.query);
-    } catch (err) {
-      toast(`The AI model could not run: ${err.message}`);
-    }
-  }
-
-  input.addEventListener('input', render);
-  input.addEventListener('focus', render);
-  input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 120));
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') { active = Math.min(rows.length - 1, active + 1); highlight(); e.preventDefault(); }
-    else if (e.key === 'ArrowUp') { active = Math.max(-1, active - 1); highlight(); e.preventDefault(); }
-    else if (e.key === 'Enter') { choose(active >= 0 ? active : rows.length - 1); e.preventDefault(); }
-    else if (e.key === 'Escape') { input.blur(); }
-    e.stopPropagation();
+    event.stopPropagation();                   // typing here must not trigger the global shortcuts
   });
+}
+
+/** Text items whose label starts with the query (shortest first), then ones that contain it. */
+function matchingItems(app, query) {
+  const u = app.u;
+  const wanted = query.toLowerCase();
+  const startsWith = [];
+  const contains = [];
+  for (let i = 0; i < u.count && startsWith.length < MATCHES_WANTED; i++) {
+    if (isImageKind(u.kind[i])) continue;
+    const label = u.labels[i].toLowerCase();
+    if (label.startsWith(wanted)) startsWith.push(i);
+    else if (contains.length < MATCHES_WANTED && label.includes(wanted)) contains.push(i);
+  }
+  startsWith.sort((first, second) => u.labels[first].length - u.labels[second].length);
+  return [...startsWith, ...contains].slice(0, MATCHES_SHOWN);
+}
+
+/** Draw the list of suggestions for what is in the field now. */
+function renderSuggestions(app, input, box) {
+  const u = app.u;
+  const query = input.value.trim();
+  if (!query) {
+    box.hidden = true;
+    rows = [];
+    return;
+  }
+  rows = [];
+  for (const index of matchingItems(app, query)) rows.push({ type: 'item', i: index });
+  rows.push({ type: 'ai', query });
+  // an exact match is highlighted straight away, so Enter goes to it
+  const firstIsExact = rows.length > 1 && u.labels[rows[0].i].toLowerCase() === query.toLowerCase();
+  activeRow = firstIsExact ? 0 : -1;
+
+  let html = '';
+  for (let n = 0; n < rows.length; n++) {
+    const row = rows[n];
+    if (row.type === 'ai') {
+      html += `<div class="row ai" data-n="${n}">✦ Ask the AI where “${escapeHtml(row.query)}” belongs<small>Enter</small></div>`;
+      continue;
+    }
+    const category = u.categories[u.cats[row.i]];
+    const classes = n === activeRow ? 'row on' : 'row';
+    html += `<div class="${classes}" data-n="${n}"><span class="dot" style="color:${category.color}"></span>${escapeHtml(u.labels[row.i])}<small>${escapeHtml(category.name)}</small></div>`;
+  }
+  box.innerHTML = html;
+  box.hidden = false;
+  for (const element of box.querySelectorAll('.row')) {
+    // mousedown, not click: the field must not lose focus (and hide the list) before the choice is made
+    element.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      chooseRow(app, input, box, Number(element.dataset.n));
+    });
+  }
+}
+
+/** Mark the active suggestion (arrow keys move it). */
+function highlightActiveRow(box) {
+  const elements = box.querySelectorAll('.row');
+  for (let n = 0; n < elements.length; n++) {
+    elements[n].classList.toggle('on', n === activeRow);
+  }
+}
+
+/** Act on suggestion number n: go to that item, or run a semantic search for the typed text. */
+async function chooseRow(app, input, box, n) {
+  const row = rows[n] ?? rows[rows.length - 1];
+  if (!row) return;
+  box.hidden = true;
+  input.blur();
+  if (row.type === 'item') {
+    app.select(row.i, { travel: true });
+    return;
+  }
+  try {
+    await app.semanticSearch(row.query);
+  } catch (err) {
+    toast(`The AI model could not run: ${err.message}`);
+  }
 }

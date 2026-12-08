@@ -1,174 +1,283 @@
 // The context bar above the mode buttons: controls for Fusion, Layers and Lens.
 
-import { bus, state, escapeHtml as esc } from '../core/state.js';
+import { bus, state, escapeHtml } from '../core/state.js';
 import { toast } from './chrome.js';
 
+const FUSION_RESULTS_SHOWN = 5;      // pills listed under the fusion slider
+const CHART_WIDTH = 260;             // the small "cluster quality by layer" chart, in pixels
+const CHART_HEIGHT = 44;
+const DEFAULT_LENS_FROM = 'nature';
+const DEFAULT_LENS_TO = 'technology';
+
+/** Connect the context bar to the app: it shows the controls of the mode the map is in. */
 export function initContext(app) {
-  const el = document.getElementById('context');
-  const u = app.u;
+  const bar = document.getElementById('context');
+  addConceptList(app);
 
-  // One shared <datalist> of concept labels for the text inputs.
-  const list = document.createElement('datalist');
-  list.id = 'concepts';
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < u.nText; i++) { const o = document.createElement('option'); o.value = u.labels[i]; frag.appendChild(o); }
-  list.appendChild(frag);
-  document.body.appendChild(list);
-
-  const pill = (r) => {
-    const cat = u.categories[u.cats[r.i]];
-    const thumb = app.thumb(r.i);
-    const lead = thumb ? `<img src="${esc(thumb)}" alt="">` : `<span class="dot" style="color:${cat.color}"></span>`;
-    const score = r.s !== undefined ? `<small>${r.s.toFixed(2)}</small>` : '';
-    return `<span class="pill" data-i="${r.i}">${lead}<b>${esc(u.labels[r.i])}</b>${score}</span>`;
-  };
-  const wirePills = (root) => root.querySelectorAll('.pill').forEach((p) => {
-    const i = Number(p.dataset.i);
-    p.addEventListener('click', () => app.travelTo(i));
-    p.addEventListener('mouseenter', () => app.hover(i));
-    p.addEventListener('mouseleave', () => app.hover(-1));
+  bus.on('mode', () => render(app, bar));
+  bus.on('fusion', ({ alphaOnly }) => {
+    if (state.mode !== 'fusion') return;
+    // when only the slider moved, the two text fields are left alone (the user may be typing in one)
+    if (alphaOnly && bar.querySelector('#falpha')) updateFusion(app, bar);
+    else renderFusion(app, bar);
+  });
+  bus.on('layer', () => {
+    if (state.mode === 'layers') updateLayers(app, bar);
   });
 
-  /** Resolve what was typed to an item: an existing concept, or a new one embedded by the model. */
-  async function resolve(text) {
-    const i = u.find(text);
-    if (i >= 0) return i;
-    toast(`“${text}” is new: asking the model where it belongs…`, 8000);
-    return app.addConcept(text, undefined, { announce: false });
-  }
-
-  // ----------------------------------------------------------------- fusion
-  function renderFusion() {
-    const f = app.fusion;
-    el.innerHTML = `
-      <div class="row">
-        <label>Blend</label>
-        <input type="text" id="fa" list="concepts" value="${f.A >= 0 ? esc(u.labels[f.A]) : ''}" aria-label="First concept">
-        <span class="muted">with</span>
-        <input type="text" id="fb" list="concepts" value="${f.B >= 0 ? esc(u.labels[f.B]) : ''}" aria-label="Second concept">
-        <button id="fswap" title="Swap">⇄</button>
-        <button id="fplay" class="primary">Ride the path</button>
-      </div>
-      <div class="row">
-        <span class="pct" id="fpa"></span>
-        <input type="range" id="falpha" min="0" max="1" step="0.005" value="${f.alpha}" aria-label="Blend amount">
-        <span class="pct" id="fpb"></span>
-      </div>
-      <div class="row"><label>In between</label><div class="results" id="fres"></div></div>
-      <div class="row muted">z = slerp(z₁, z₂, α) in 512 dimensions. The two endpoints are left out of the results, and the path is drawn through the concepts each blend is closest to.</div>`;
-    const set = async () => {
-      const a = el.querySelector('#fa').value.trim(), b = el.querySelector('#fb').value.trim();
-      if (!a || !b) return;
-      try {
-        const [ia, ib] = [await resolve(a), await resolve(b)];
-        if (ia === ib) { toast('Pick two different concepts.'); return; }
-        app.setFusion(ia, ib);
-      } catch (err) { toast(`Could not embed that: ${err.message}`); }
-    };
-    el.querySelector('#fa').addEventListener('change', set);
-    el.querySelector('#fb').addEventListener('change', set);
-    el.querySelector('#fswap').addEventListener('click', () => app.setFusion(f.B, f.A));
-    el.querySelector('#falpha').addEventListener('input', (e) => { app.stopFusionRide(); app.setFusionAlpha(Number(e.target.value)); });
-    el.querySelector('#fplay').addEventListener('click', () => (app.fusionPlaying ? app.stopFusionRide() : app.playFusion()));
-    updateFusion();
-  }
-
-  function updateFusion() {
-    const f = app.fusion;
-    const range = el.querySelector('#falpha');
-    if (!range) return;
-    if (document.activeElement !== range) range.value = f.alpha;
-    el.querySelector('#fpa').textContent = `${Math.round((1 - f.alpha) * 100)}%`;
-    el.querySelector('#fpb').textContent = `${Math.round(f.alpha * 100)}%`;
-    el.querySelector('#fplay').textContent = app.fusionPlaying ? 'Stop' : 'Ride the path';
-    const res = el.querySelector('#fres');
-    res.innerHTML = f.results.slice(0, 5).map(pill).join('');
-    wirePills(res);
-  }
-
-  // ----------------------------------------------------------------- layers
-  function renderLayers() {
-    const top = u.meta.nLayers - 1;
-    const pur = u.meta.layerPurity;
-    const w = 260, h = 44, max = Math.max(...pur);
-    const pts = pur.map((p, i) => `${(i / top * w).toFixed(1)},${(h - 4 - (p / max) * (h - 10)).toFixed(1)}`).join(' ');
-    el.innerHTML = `
-      <div class="row">
-        <label>Layer</label>
-        <input type="range" id="lrange" min="0" max="${top}" step="0.01" value="${app.layer}" aria-label="Model layer">
-        <span class="title" id="lnum"></span>
-        <button id="lplay" class="primary">Play 0 → ${top}</button>
-      </div>
-      <div class="row">
-        <svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Cluster quality by layer">
-          <polyline points="${pts}" fill="none" stroke="#78e5d7" stroke-width="2"/>
-          <line id="lmark" x1="0" x2="0" y1="0" y2="${h}" stroke="#b4a2ff" stroke-width="2"/>
-        </svg>
-        <div class="muted" style="flex:1;min-width:220px"><span id="ltext"></span></div>
-      </div>`;
-    el.querySelector('#lrange').addEventListener('input', (e) => { app.layerPlaying = false; app.setLayer(Number(e.target.value)); });
-    el.querySelector('#lplay').addEventListener('click', () => app.playLayers());
-    updateLayers();
-  }
-
-  function updateLayers() {
-    const range = el.querySelector('#lrange');
-    if (!range) return;
-    const top = u.meta.nLayers - 1, pur = u.meta.layerPurity;
-    const l = app.layer, lo = Math.floor(l), hi = Math.min(top, lo + 1);
-    const q = pur[lo] + (pur[hi] - pur[lo]) * (l - lo);
-    if (document.activeElement !== range) range.value = l;
-    el.querySelector('#lnum').textContent = `${l.toFixed(1)} / ${top}`;
-    el.querySelector('#lmark').setAttribute('x1', (l / top * 260).toFixed(1));
-    el.querySelector('#lmark').setAttribute('x2', (l / top * 260).toFixed(1));
-    const story = l < 1 ? 'Before any attention the read-out token only knows how long the phrase is, so everything collapses into a few blobs.'
-      : l < 4 ? 'Early layers: words start to separate, mostly by surface form.'
-      : l < 9 ? 'Middle layers: categories pull apart into regions.'
-      : 'Late layers: the structure the model actually uses for matching text to images.';
-    el.querySelector('#ltext').innerHTML = `<b style="color:var(--text)">${(q * 100).toFixed(0)}%</b> of each word's 10 nearest neighbours share its category at this layer. ${story}`;
-  }
-
-  // ------------------------------------------------------------------- lens
-  function renderLens() {
-    const lens = app.lens;
-    el.innerHTML = `
-      <div class="row">
-        <label>From</label>
-        <input type="text" id="la" list="concepts" value="${esc(lens?.from ?? 'nature')}" aria-label="Axis start">
-        <label>to</label>
-        <input type="text" id="lb" list="concepts" value="${esc(lens?.to ?? 'technology')}" aria-label="Axis end">
-        <button id="lapply" class="primary">Apply lens</button>
-        <button id="lreset" ${lens ? '' : 'disabled'}>Remove</button>
-      </div>
-      ${lens ? `<div class="row"><label>Most “${esc(lens.to)}”</label><div class="results">${lens.high.map((i) => pill({ i })).join('')}</div></div>
-      <div class="row"><label>Most “${esc(lens.from)}”</label><div class="results">${lens.low.map((i) => pill({ i })).join('')}</div></div>` : ''}
-      <div class="row muted">Every concept is projected onto the direction (to − from) in 512 dimensions and laid out left to right along it. Any phrase works; new phrases are embedded by the model.</div>`;
-    const apply = async () => {
-      const a = el.querySelector('#la').value.trim(), b = el.querySelector('#lb').value.trim();
-      if (!a || !b || a.toLowerCase() === b.toLowerCase()) { toast('Type two different ideas.'); return; }
-      const btn = el.querySelector('#lapply');
-      btn.disabled = true;
-      try { await app.applyLens(a, b); } catch (err) { toast(`Could not embed that: ${err.message}`); btn.disabled = false; }
-    };
-    el.querySelector('#lapply').addEventListener('click', apply);
-    el.querySelectorAll('#la, #lb').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); }));
-    el.querySelector('#lreset').addEventListener('click', () => app.clearLens());
-    wirePills(el);
-  }
-
-  // ------------------------------------------------------------------ wiring
-  function render() {
-    const m = state.mode;
-    if (m === 'llm') return;                 // the LLM Lab draws its own controls (src/lab/)
-    el.hidden = m === 'explore';
-    if (m === 'fusion') renderFusion();
-    else if (m === 'layers') renderLayers();
-    else if (m === 'lens') renderLens();
-  }
-  bus.on('mode', render);
-  bus.on('fusion', ({ alphaOnly }) => { if (state.mode !== 'fusion') return; if (alphaOnly && el.querySelector('#falpha')) updateFusion(); else renderFusion(); });
-  bus.on('layer', () => { if (state.mode === 'layers') updateLayers(); });
-
   // Keys typed into a field of the bar must not trigger global shortcuts or fly controls.
-  el.addEventListener('keydown', (e) => { if (e.target.matches('input, textarea, select')) e.stopPropagation(); });
+  bar.addEventListener('keydown', (event) => {
+    if (event.target.matches('input, textarea, select')) event.stopPropagation();
+  });
+}
+
+/** One shared <datalist> of concept labels: the suggestions of every text field in the bar. */
+function addConceptList(app) {
+  const u = app.u;
+  const list = document.createElement('datalist');
+  list.id = 'concepts';
+  const fragment = document.createDocumentFragment();
+  for (let i = 0; i < u.nText; i++) {
+    const option = document.createElement('option');
+    option.value = u.labels[i];
+    fragment.appendChild(option);
+  }
+  list.appendChild(fragment);
+  document.body.appendChild(list);
+}
+
+/** Draw the controls of the current mode. */
+function render(app, bar) {
+  const mode = state.mode;
+  if (mode === 'llm') return;                 // the LLM Lab draws its own controls (src/lab/)
+  bar.hidden = mode === 'explore';
+  if (mode === 'fusion') renderFusion(app, bar);
+  else if (mode === 'layers') renderLayers(app, bar);
+  else if (mode === 'lens') renderLens(app, bar);
+}
+
+/** A small clickable tag for one item: picture or dot, label and (if given) its similarity `s`. */
+function pillHtml(app, result) {
+  const u = app.u;
+  const category = u.categories[u.cats[result.i]];
+  const thumb = app.thumb(result.i);
+  let lead;
+  if (thumb) lead = `<img src="${escapeHtml(thumb)}" alt="">`;
+  else lead = `<span class="dot" style="color:${category.color}"></span>`;
+  let score = '';
+  if (result.s !== undefined) score = `<small>${result.s.toFixed(2)}</small>`;
+  return `<span class="pill" data-i="${result.i}">${lead}<b>${escapeHtml(u.labels[result.i])}</b>${score}</span>`;
+}
+
+/** Pills travel to their item when clicked and highlight it when pointed at. */
+function wirePills(app, root) {
+  for (const pill of root.querySelectorAll('.pill')) {
+    const index = Number(pill.dataset.i);
+    pill.addEventListener('click', () => app.travelTo(index));
+    pill.addEventListener('mouseenter', () => app.hover(index));
+    pill.addEventListener('mouseleave', () => app.hover(-1));
+  }
+}
+
+/** Resolve what was typed to an item: an existing concept, or a new one embedded by the model. */
+async function resolveConcept(app, text) {
+  const index = app.u.find(text);
+  if (index >= 0) return index;
+  toast(`“${text}” is new: asking the model where it belongs…`, 8000);
+  return app.addConcept(text, undefined, { announce: false });
+}
+
+// ----------------------------------------------------------------- fusion
+
+/** The label of a fusion endpoint, ready to go into a text field (empty when there is none). */
+function endpointLabel(app, index) {
+  if (index < 0) return '';
+  return escapeHtml(app.u.labels[index]);
+}
+
+/** Draw the Fusion controls: two text fields, the blend slider and the concepts in between. */
+function renderFusion(app, bar) {
+  const fusion = app.fusion;
+  bar.innerHTML = `
+    <div class="row">
+      <label>Blend</label>
+      <input type="text" id="fa" list="concepts" value="${endpointLabel(app, fusion.A)}" aria-label="First concept">
+      <span class="muted">with</span>
+      <input type="text" id="fb" list="concepts" value="${endpointLabel(app, fusion.B)}" aria-label="Second concept">
+      <button id="fswap" title="Swap">⇄</button>
+      <button id="fplay" class="primary">Ride the path</button>
+    </div>
+    <div class="row">
+      <span class="pct" id="fpa"></span>
+      <input type="range" id="falpha" min="0" max="1" step="0.005" value="${fusion.alpha}" aria-label="Blend amount">
+      <span class="pct" id="fpb"></span>
+    </div>
+    <div class="row"><label>In between</label><div class="results" id="fres"></div></div>
+    <div class="row muted">z = slerp(z₁, z₂, α) in 512 dimensions. The two endpoints are left out of the results, and the path is drawn through the concepts each blend is closest to.</div>`;
+  bar.querySelector('#fa').addEventListener('change', () => applyFusionFields(app, bar));
+  bar.querySelector('#fb').addEventListener('change', () => applyFusionFields(app, bar));
+  bar.querySelector('#fswap').addEventListener('click', () => app.setFusion(fusion.B, fusion.A));
+  bar.querySelector('#falpha').addEventListener('input', (event) => {
+    app.stopFusionRide();
+    app.setFusionAlpha(Number(event.target.value));
+  });
+  bar.querySelector('#fplay').addEventListener('click', () => {
+    if (app.fusionPlaying) app.stopFusionRide();
+    else app.playFusion();
+  });
+  updateFusion(app, bar);
+}
+
+/** Blend the two concepts typed into the fields (a phrase that is new is embedded first). */
+async function applyFusionFields(app, bar) {
+  const first = bar.querySelector('#fa').value.trim();
+  const second = bar.querySelector('#fb').value.trim();
+  if (!first || !second) return;
+  try {
+    const firstIndex = await resolveConcept(app, first);
+    const secondIndex = await resolveConcept(app, second);
+    if (firstIndex === secondIndex) {
+      toast('Pick two different concepts.');
+      return;
+    }
+    app.setFusion(firstIndex, secondIndex);
+  } catch (err) {
+    toast(`Could not embed that: ${err.message}`);
+  }
+}
+
+/** Bring slider, percentages, button text and result pills up to date without redrawing the fields. */
+function updateFusion(app, bar) {
+  const fusion = app.fusion;
+  const slider = bar.querySelector('#falpha');
+  if (!slider) return;
+  if (document.activeElement !== slider) slider.value = fusion.alpha;       // not while the user drags it
+  bar.querySelector('#fpa').textContent = `${Math.round((1 - fusion.alpha) * 100)}%`;
+  bar.querySelector('#fpb').textContent = `${Math.round(fusion.alpha * 100)}%`;
+  bar.querySelector('#fplay').textContent = app.fusionPlaying ? 'Stop' : 'Ride the path';
+  const results = bar.querySelector('#fres');
+  let html = '';
+  for (const result of fusion.results.slice(0, FUSION_RESULTS_SHOWN)) html += pillHtml(app, result);
+  results.innerHTML = html;
+  wirePills(app, results);
+}
+
+// ----------------------------------------------------------------- layers
+
+/** Draw the Layers controls: the layer slider, a Play button and a small chart of cluster quality. */
+function renderLayers(app, bar) {
+  const topLayer = app.u.meta.nLayers - 1;
+  // A line chart of cluster quality ("purity") per layer: x runs over the layers, the best layer touches the top.
+  const purity = app.u.meta.layerPurity;
+  const best = Math.max(...purity);
+  const chartPoints = [];
+  for (let layer = 0; layer < purity.length; layer++) {
+    const x = layer / topLayer * CHART_WIDTH;
+    const y = CHART_HEIGHT - 4 - (purity[layer] / best) * (CHART_HEIGHT - 10);
+    chartPoints.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  bar.innerHTML = `
+    <div class="row">
+      <label>Layer</label>
+      <input type="range" id="lrange" min="0" max="${topLayer}" step="0.01" value="${app.layer}" aria-label="Model layer">
+      <span class="title" id="lnum"></span>
+      <button id="lplay" class="primary">Play 0 → ${topLayer}</button>
+    </div>
+    <div class="row">
+      <svg width="${CHART_WIDTH}" height="${CHART_HEIGHT}" viewBox="0 0 ${CHART_WIDTH} ${CHART_HEIGHT}" role="img" aria-label="Cluster quality by layer">
+        <polyline points="${chartPoints.join(' ')}" fill="none" stroke="#78e5d7" stroke-width="2"/>
+        <line id="lmark" x1="0" x2="0" y1="0" y2="${CHART_HEIGHT}" stroke="#b4a2ff" stroke-width="2"/>
+      </svg>
+      <div class="muted" style="flex:1;min-width:220px"><span id="ltext"></span></div>
+    </div>`;
+  bar.querySelector('#lrange').addEventListener('input', (event) => {
+    app.layerPlaying = false;
+    app.setLayer(Number(event.target.value));
+  });
+  bar.querySelector('#lplay').addEventListener('click', () => app.playLayers());
+  updateLayers(app, bar);
+}
+
+/** One sentence about what the model has worked out by this layer. */
+function layerStory(layer) {
+  if (layer < 1) return 'Before any attention the read-out token only knows how long the phrase is, so everything collapses into a few blobs.';
+  if (layer < 4) return 'Early layers: words start to separate, mostly by surface form.';
+  if (layer < 9) return 'Middle layers: categories pull apart into regions.';
+  return 'Late layers: the structure the model actually uses for matching text to images.';
+}
+
+/** Bring slider, layer number, chart marker and text up to date. */
+function updateLayers(app, bar) {
+  const slider = bar.querySelector('#lrange');
+  if (!slider) return;
+  const topLayer = app.u.meta.nLayers - 1;
+  const purity = app.u.meta.layerPurity;
+  const layer = app.layer;                      // may lie between two layers, e.g. 2.5
+  // the purity between two layers is read off the straight line between their two values
+  const below = Math.floor(layer);
+  const above = Math.min(topLayer, below + 1);
+  const purityHere = purity[below] + (purity[above] - purity[below]) * (layer - below);
+
+  if (document.activeElement !== slider) slider.value = layer;
+  bar.querySelector('#lnum').textContent = `${layer.toFixed(1)} / ${topLayer}`;
+  const markerX = (layer / topLayer * CHART_WIDTH).toFixed(1);
+  bar.querySelector('#lmark').setAttribute('x1', markerX);
+  bar.querySelector('#lmark').setAttribute('x2', markerX);
+  bar.querySelector('#ltext').innerHTML = `<b style="color:var(--text)">${(purityHere * 100).toFixed(0)}%</b> of each word's 10 nearest neighbours share its category at this layer. ${layerStory(layer)}`;
+}
+
+// ------------------------------------------------------------------- lens
+
+/** One row of pills: the concepts furthest towards one end of the lens axis. */
+function lensRowHtml(app, title, items) {
+  let pills = '';
+  for (const index of items) pills += pillHtml(app, { i: index });
+  return `<div class="row"><label>Most “${escapeHtml(title)}”</label><div class="results">${pills}</div></div>`;
+}
+
+/** Draw the Lens controls: two text fields for the axis and, once applied, the concepts at each end. */
+function renderLens(app, bar) {
+  const lens = app.lens;                        // null until a lens has been applied
+  let extremesHtml = '';
+  if (lens) {
+    extremesHtml = `${lensRowHtml(app, lens.to, lens.high)}
+    ${lensRowHtml(app, lens.from, lens.low)}`;
+  }
+  bar.innerHTML = `
+    <div class="row">
+      <label>From</label>
+      <input type="text" id="la" list="concepts" value="${escapeHtml(lens?.from ?? DEFAULT_LENS_FROM)}" aria-label="Axis start">
+      <label>to</label>
+      <input type="text" id="lb" list="concepts" value="${escapeHtml(lens?.to ?? DEFAULT_LENS_TO)}" aria-label="Axis end">
+      <button id="lapply" class="primary">Apply lens</button>
+      <button id="lreset" ${lens ? '' : 'disabled'}>Remove</button>
+    </div>
+    ${extremesHtml}
+    <div class="row muted">Every concept is projected onto the direction (to − from) in 512 dimensions and laid out left to right along it. Any phrase works; new phrases are embedded by the model.</div>`;
+  bar.querySelector('#lapply').addEventListener('click', () => applyLensFields(app, bar));
+  for (const field of bar.querySelectorAll('#la, #lb')) {
+    field.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') applyLensFields(app, bar);
+    });
+  }
+  bar.querySelector('#lreset').addEventListener('click', () => app.clearLens());
+  wirePills(app, bar);
+}
+
+/** Apply the lens between the two ideas typed into the fields. */
+async function applyLensFields(app, bar) {
+  const from = bar.querySelector('#la').value.trim();
+  const to = bar.querySelector('#lb').value.trim();
+  if (!from || !to || from.toLowerCase() === to.toLowerCase()) {
+    toast('Type two different ideas.');
+    return;
+  }
+  const button = bar.querySelector('#lapply');
+  button.disabled = true;                       // until the model has answered
+  try {
+    await app.applyLens(from, to);
+  } catch (err) {
+    toast(`Could not embed that: ${err.message}`);
+    button.disabled = false;
+  }
 }
