@@ -3,14 +3,20 @@
 
 import { bus, state } from '../core/state.js';
 
+const LAB_WAIT_TRIES = 80;           // the tour waits up to 80 x 0.1 seconds for the lab's data to load
+const LAB_RIDE_RATE = 2.6;           // speed of the ride up the tower, in floors per second
+
 export class Tour {
   constructor(app) {
     this.app = app;
     this.running = false;
+    // Every start and every stop adds one to this number. A step that wakes up from a wait and
+    // finds a different number than the one it started with knows that its tour was stopped.
     this.token = 0;
     this.caption = document.getElementById('caption');
   }
 
+  /** Show one caption, with the reminder of how to stop the tour. */
   say(text) {
     this.caption.innerHTML = '';
     const span = document.createElement('span');
@@ -21,79 +27,127 @@ export class Tour {
     this.caption.hidden = false;
   }
 
+  /** Wait a number of seconds. If the tour was stopped in the meantime, the wait ends with an error. */
   wait(seconds, token) {
     return new Promise((resolve, reject) => {
-      setTimeout(() => (token === this.token ? resolve() : reject(new Error('stopped'))), seconds * 1000);
+      setTimeout(() => {
+        if (token === this.token) resolve();
+        else reject(new Error('stopped'));
+      }, seconds * 1000);
     });
   }
 
+  /** End this run of the tour if it was stopped while something else was awaited. */
+  _stopIfCancelled(token) {
+    if (token !== this.token) throw new Error('stopped');
+  }
+
+  /** Index of the first of these words that is on the map (0 if none is). */
+  _firstKnown(...words) {
+    for (const word of words) {
+      const index = this.app.u.find(word);
+      if (index >= 0) return index;
+    }
+    return 0;
+  }
+
+  /** Play the whole tour: seven scenes, one after another. */
   async start() {
-    const app = this.app, u = app.u;
-    const token = ++this.token;
+    this.token += 1;
+    const token = this.token;
     this.running = true;
     bus.emit('tour', true);
-    const pick = (...names) => { for (const n of names) { const i = u.find(n); if (i >= 0) return i; } return 0; };
 
     try {
-      app.setMode('explore');
-      app.setLayout('umap');
-      app.setHonesty(false);
-      app.clearSelection();
-      app.rig.reset();
-      app.rig.autoRotate = true;
-      this.say('Every star is a word. Every picture is a photograph. An AI model called CLIP decided where each one goes.');
-      await this.wait(7, token);
-
-      const dog = pick('dog', 'cat');
-      app.select(dog, { travel: true });
-      this.say('Pick any concept and its true neighbours light up. Similarity is measured in 512 dimensions, not in this 3D map.');
-      await this.wait(8, token);
-
-      app.setMode('fusion');
-      app.setFusion(pick('doctor'), pick('robot'));
-      this.say('Blend two ideas and ride the path between them. Halfway from doctor to robot the model finds surgeons, scientists and humanoid robots.');
-      await this.wait(1.5, token);
-      app.playFusion();
-      await this.wait(12, token);
-      app.stopFusionRide();
-
-      app.setMode('layers');
-      app.clearSelection();
-      await app.rig.reset();
-      if (token !== this.token) return;          // stopped while the camera was moving
-      this.say('Watch meaning form: the same words after each of the model’s 12 layers.');
-      await this.wait(1.5, token);
-      app.playLayers();
-      await this.wait(12, token);
-
-      // a second model: a small language model, shown through recorded activations
-      app.setMode('llm');
-      for (let tries = 0; tries < 80 && !app.lab.trace; tries++) await this.wait(0.1, token);
-      if (app.lab.exampleId !== 'bank') await app.lab.loadExample('bank');
-      if (token !== this.token) return;
-      app.lab.setKind('tower');
-      this.say('Inside a language model. Each floor is one layer: the ride goes from the typed words at the bottom to the answer at the top.');
-      await this.wait(2.5, token);
-      app.lab.tower.setFloor(0);
-      app.lab.tower.play(2.6, true);          // the plain ride: the tour shows its own caption
-      await this.wait(12, token);
-
-      app.setMode('explore');
-      app.setHonesty(true);
-      this.say('A 3D map of 512 dimensions is an approximation. Green stars kept their true neighbours; red ones did not.');
-      await this.wait(6, token);
-      app.setLayout('pca');
-      this.say('Switch the projection from UMAP to PCA and most of the map turns red. Same model, different flattening.');
-      await this.wait(7, token);
-      app.setLayout('umap');
-      app.setHonesty(false);
-
-      this.say('Now it is yours. Search any idea, add your own words and images, and see where the model puts them.');
-      await this.wait(6, token);
+      await this._sceneOverview(token);
+      await this._sceneNeighbours(token);
+      await this._sceneFusion(token);
+      await this._sceneLayers(token);
+      await this._sceneLab(token);
+      await this._sceneHonesty(token);
+      await this._sceneYours(token);
     } catch { /* stopped by the user */ }
     if (token === this.token) this.stop();
   }
 
+  async _sceneOverview(token) {
+    const app = this.app;
+    app.setMode('explore');
+    app.setLayout('umap');
+    app.setHonesty(false);
+    app.clearSelection();
+    app.rig.reset();
+    app.rig.autoRotate = true;
+    this.say('Every star is a word. Every picture is a photograph. An AI model called CLIP decided where each one goes.');
+    await this.wait(7, token);
+  }
+
+  async _sceneNeighbours(token) {
+    const dog = this._firstKnown('dog', 'cat');
+    this.app.select(dog, { travel: true });
+    this.say('Pick any concept and its true neighbours light up. Similarity is measured in 512 dimensions, not in this 3D map.');
+    await this.wait(8, token);
+  }
+
+  async _sceneFusion(token) {
+    const app = this.app;
+    app.setMode('fusion');
+    app.setFusion(this._firstKnown('doctor'), this._firstKnown('robot'));
+    this.say('Blend two ideas and ride the path between them. Halfway from doctor to robot the model finds surgeons, scientists and humanoid robots.');
+    await this.wait(1.5, token);
+    app.playFusion();
+    await this.wait(12, token);
+    app.stopFusionRide();
+  }
+
+  async _sceneLayers(token) {
+    const app = this.app;
+    app.setMode('layers');
+    app.clearSelection();
+    await app.rig.reset();
+    this._stopIfCancelled(token);          // stopped while the camera was moving
+    this.say('Watch meaning form: the same words after each of the model’s 12 layers.');
+    await this.wait(1.5, token);
+    app.playLayers();
+    await this.wait(12, token);
+  }
+
+  /** A second model: a small language model, shown through recorded activations. */
+  async _sceneLab(token) {
+    const app = this.app;
+    app.setMode('llm');
+    for (let tries = 0; tries < LAB_WAIT_TRIES && !app.lab.trace; tries++) {
+      await this.wait(0.1, token);
+    }
+    if (app.lab.exampleId !== 'bank') await app.lab.loadExample('bank');
+    this._stopIfCancelled(token);
+    app.lab.setKind('tower');
+    this.say('Inside a language model. Each floor is one layer: the ride goes from the typed words at the bottom to the answer at the top.');
+    await this.wait(2.5, token);
+    app.lab.tower.setFloor(0);
+    app.lab.tower.play(LAB_RIDE_RATE, true);          // the plain ride: the tour shows its own caption
+    await this.wait(12, token);
+  }
+
+  async _sceneHonesty(token) {
+    const app = this.app;
+    app.setMode('explore');
+    app.setHonesty(true);
+    this.say('A 3D map of 512 dimensions is an approximation. Green stars kept their true neighbours; red ones did not.');
+    await this.wait(6, token);
+    app.setLayout('pca');
+    this.say('Switch the projection from UMAP to PCA and most of the map turns red. Same model, different flattening.');
+    await this.wait(7, token);
+    app.setLayout('umap');
+    app.setHonesty(false);
+  }
+
+  async _sceneYours(token) {
+    this.say('Now it is yours. Search any idea, add your own words and images, and see where the model puts them.');
+    await this.wait(6, token);
+  }
+
+  /** Stop the tour and give control back. Safe to call when no tour is running. */
   stop() {
     this.token++;
     if (!this.running) return;
@@ -101,7 +155,10 @@ export class Tour {
     this.caption.hidden = true;
     this.app.stopFusionRide();
     this.app.layerPlaying = false;
-    if (this.app.lab) { this.app.lab.playing = false; this.app.lab.tower.playing = false; }
+    if (this.app.lab) {
+      this.app.lab.playing = false;
+      this.app.lab.tower.playing = false;
+    }
     this.app.rig.autoRotate = false;
     if (state.honesty) this.app.setHonesty(false);
     bus.emit('tour', false);
