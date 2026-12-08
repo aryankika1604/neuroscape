@@ -9,6 +9,9 @@
 // The walk: a click on one of the 8 words makes it the new middle. A trail shows the last
 // five words; a click on one of them goes back.
 //
+// The backdrop: the rest of the map stays behind the board, dimmed, with a few large region
+// names. The camera turns slowly around the board until the viewer does anything.
+//
 // The photos: under the board, up to three stored photos that match the word (similarity of
 // 0.2 or more), drawn as textured tiles in the 3D scene. No row when no photo passes.
 //
@@ -176,6 +179,40 @@ function lookAtBoard() {
   for (const other of order.slice(0, 8)) {
     report.fresh.push({ word: universe.labels[other], similarity: similarities[other] });
   }
+  return report;
+}
+
+/**
+ * Runs inside the page. Reports the camera (seen from the point it turns around) and the
+ * large region names. It also works out again which five regions are nearest to the board.
+ */
+function lookAtBackdrop() {
+  const app = window.neuroscape;
+  const pivot = app.rig.controls.target;            // the point the camera turns around
+  const camera = app.camera.position;
+  const report = {
+    turning: app.rig.autoRotate,
+    angle: Math.atan2(camera.x - pivot.x, camera.z - pivot.z) * 180 / Math.PI,      // degrees around the vertical axis
+    distance: camera.distanceTo(pivot),
+    pivotIsUnderBoard: Math.abs(pivot.x - app.board.centre.x) < 0.001 && Math.abs(pivot.z - app.board.centre.z) < 0.001,
+    bigNames: [],
+    smallNames: 0,
+  };
+  for (const element of document.querySelectorAll('#labels div.cluster')) {
+    if (element.style.display === 'none') continue;
+    if (element.classList.contains('big')) report.bigNames.push(element.textContent);
+    else report.smallNames += 1;
+  }
+  // the five regions whose middles are nearest to the middle of the board
+  const { pos } = app.u.centroids();
+  const regions = [];
+  for (let c = 0; c < app.u.categories.length; c++) {
+    const distance = Math.hypot(pos[c * 3] - app.board.centre.x, pos[c * 3 + 1] - app.board.centre.y, pos[c * 3 + 2] - app.board.centre.z);
+    regions.push({ name: app.u.categories[c].name, distance });
+  }
+  regions.sort((first, second) => first.distance - second.distance);
+  report.nearestRegions = [];
+  for (const region of regions.slice(0, 5)) report.nearestRegions.push(region.name);
   return report;
 }
 
@@ -398,6 +435,28 @@ for (let rank = 1; rank < dogBoard.neighbours.length; rank++) {
 }
 check('a word that is more alike is never further from the middle', nearerMeansMoreAlike, dogBoard.neighbours);
 
+// ------------------------------------------------------------ the backdrop (still no input)
+const turnStart = await page.evaluate(lookAtBackdrop);
+await sleep(1500);
+const turnLater = await page.evaluate(lookAtBackdrop);
+const degreesTurned = Math.abs(turnLater.angle - turnStart.angle);
+check('with no input the camera turns slowly around the board, at the same distance',
+  turnStart.turning && turnStart.pivotIsUnderBoard && degreesTurned > 1 && degreesTurned < 8 && Math.abs(turnLater.distance - turnStart.distance) < 0.05,
+  { turnStart, turnLater, degreesTurned });
+let namesAreNearest = turnLater.bigNames.length >= 1 && turnLater.bigNames.length <= 5;
+for (const name of turnLater.bigNames) {
+  if (!turnLater.nearestRegions.includes(name)) namesAreNearest = false;
+}
+check('behind the board only a few region names are written, large: the regions nearest to the word',
+  namesAreNearest && turnLater.smallNames === 0, { shown: turnLater.bigNames, nearest: turnLater.nearestRegions, small: turnLater.smallNames });
+
+await page.keyboard.press('Shift');
+await sleep(1500);                                   // the turn does not stop dead: it glides out for about a second
+const stopStart = await page.evaluate(lookAtBackdrop);
+await sleep(1000);
+const stopLater = await page.evaluate(lookAtBackdrop);
+check('any input stops the turning', !stopStart.turning && Math.abs(stopLater.angle - stopStart.angle) < 0.05, { stopStart, stopLater });
+
 // the same scale for another word
 await page.click('#words-chips button[data-word=bicycle]');
 await sleep(BOARD_SETTLE_MS);
@@ -415,10 +474,11 @@ const cleared = await page.evaluate(() => {
     if (universe.cur[n] !== home[n]) allAtHome = false;
   }
   const wordLabels = [...document.querySelectorAll('#labels div.word')].filter((element) => element.style.display !== 'none').length;
-  return { chosen: window.neuroscape.state.selected, allAtHome, rings: window.neuroscape.board.mesh.visible, wordLabels, dimming: window.neuroscape.shared.uFocus.value };
+  const bigNames = [...document.querySelectorAll('#labels div.cluster.big')].filter((element) => element.style.display !== 'none').length;
+  return { chosen: window.neuroscape.state.selected, allAtHome, rings: window.neuroscape.board.mesh.visible, wordLabels, bigNames, dimming: window.neuroscape.shared.uFocus.value };
 });
-check('Esc sends every word back to its place on the map and removes the board',
-  cleared.chosen === -1 && cleared.allAtHome && !cleared.rings && cleared.wordLabels === 0 && cleared.dimming < 0.1, cleared);
+check('Esc sends every word back to its place on the map, removes the board and its large region names, and the map is bright again',
+  cleared.chosen === -1 && cleared.allAtHome && !cleared.rings && cleared.wordLabels === 0 && cleared.bigNames === 0 && cleared.dimming < 0.1, cleared);
 
 // ------------------------------------------------------------ the walk
 await open('?select=dog');

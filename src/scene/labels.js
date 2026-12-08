@@ -33,6 +33,7 @@ const CLUSTER_FADE_RANGE = 160;
 const CLUSTER_TOO_CLOSE_X = 120;     // two names closer than this on screen (CSS pixels) would overlap...
 const CLUSTER_ROW_HEIGHT = 17;       // ...so the later one is moved down by one row at a time
 const CLUSTER_MAX_MOVES = 6;
+const BIG_REGION_OPACITY = 0.5;      // the few large region names behind a board are dim and do not fade with distance
 
 const OFF_SCREEN_MARGIN = 1.05;      // labels just outside the edge of the picture are still drawn
 const BASE_FONT_PX = 16;             // the size the label CSS is written for
@@ -62,6 +63,7 @@ export class Labels {
     }
     this.groups = { sel: [], board: [], hover: [], near: [], tags: [] };   // entries: { i | pos, text?, cls, color? }
     this.showClusters = true;
+    this.regions = null;          // null: every region gets its name. A list of category numbers: only those, written large.
     this.showNear = true;
     this.frame = 0;
   }
@@ -108,11 +110,13 @@ export class Labels {
     addGroup(entries, seenItems, this.groups.hover);
     if (this.showClusters) {
       const { pos } = this.u.centroids();
+      const onlySome = this.regions !== null;
       for (let c = 0; c < this.u.categories.length; c++) {
+        if (onlySome && !this.regions.includes(c)) continue;
         const category = this.u.categories[c];
         entries.push({
           pos: [pos[c * 3], pos[c * 3 + 1] + CLUSTER_LIFT, pos[c * 3 + 2]],
-          text: category.name, cls: 'cluster', color: category.color, cluster: true,
+          text: category.name, cls: onlySome ? 'cluster big' : 'cluster', color: category.color, cluster: true, big: onlySome,
         });
       }
     }
@@ -189,8 +193,9 @@ export class Labels {
     const position = `translate3d(${spot.x.toFixed(1)}px, ${spot.y.toFixed(1)}px, 0)`;
     let opacity = 1;
     if (entry.cluster) {
-      // cluster names fade as you fly in
-      opacity = Math.min(CLUSTER_MAX_OPACITY, Math.max(0, (spot.distance - CLUSTER_FADE_START) / CLUSTER_FADE_RANGE));
+      // cluster names fade as you fly in; the few large ones behind a board keep one dim value
+      if (entry.big) opacity = BIG_REGION_OPACITY;
+      else opacity = Math.min(CLUSTER_MAX_OPACITY, Math.max(0, (spot.distance - CLUSTER_FADE_START) / CLUSTER_FADE_RANGE));
       style.color = entry.color;
       style.transform = `${position} translate(-50%, 0)`;
     } else {

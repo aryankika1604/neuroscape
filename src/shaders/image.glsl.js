@@ -32,7 +32,7 @@ void main() {
   float size = uImgSize * uImageFade;
   float dim = 1.0;
   float hot = 0.0;
-  if (iState < 0.5) dim = mix(1.0, 0.2, uFocus);
+  if (iState < 0.5) dim = mix(1.0, 0.1, uFocus);     // photos fade far back while a board is shown
   if (uCat >= 0.0 && abs(iCat - uCat) > 0.5) dim *= 0.15;
   if (iState > 0.5 && iState < 1.5) { size *= 1.6; hot = 0.6; }
   if (iState > 1.5 && iState < 2.5) { size *= 2.0; hot = 1.0; }

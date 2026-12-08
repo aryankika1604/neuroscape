@@ -285,3 +285,13 @@ Every number below comes from running the real model; none is made up.
 - Pointing at a photo lights its frame and shows its credit below it: title, maker, licence and source, read from `data/credits.json`.
 - To leave room for the row, the camera now looks at a point a little under the middle of the board.
 - The test file `e2e_words.mjs` now has 29 checks. It works out again which photos should be shown and compares the atlas rectangle of every tile.
+
+## Related words, step 5: the backdrop
+
+- The whole map stays in the scene behind the board, as a backdrop. Its stars are dimmed to about a seventh of their brightness and its photos to a tenth.
+- Only five region names are written on it, in large dim letters: the regions whose middles are nearest to the chosen word. With no word chosen, all sixteen names are shown small, as before.
+- The camera turns slowly around the board by itself (about two degrees per second). It turns around a point straight under the middle of the board, so the board stays in place.
+- Any input stops the turning: a click, a key or a scroll, anywhere on the page. It starts again the next time the tab is opened.
+- The backdrop turns because the camera moves; nothing was added to the shaders for it.
+- The backdrop does not react to the mouse while a word is chosen (that was done in step 3).
+- The test file `e2e_words.mjs` now has 32 checks. It measures the angle of the camera around the board before and after a key press.

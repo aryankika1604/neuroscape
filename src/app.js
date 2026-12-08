@@ -36,6 +36,8 @@ const BOARD_TRAVEL_SECONDS = 1.6;            // the camera takes this long to fl
 const BOARD_FOV_KICK = 6;                    // degrees the view widens in the middle of that flight
 const BOARD_CAMERA_OFFSET = new THREE.Vector3(0, 38, 72);   // from the point the camera looks at to the camera: above and in front
 const BOARD_LOOK_BELOW = 8;                  // the camera looks at a point this far under the middle of the board
+const REGION_NAMES_SHOWN = 5;                // region names written large on the dimmed map behind a board
+const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel'];   // any of these stops the slow turn of the camera
 
 // Pointer
 const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
@@ -225,7 +227,10 @@ export class App {
     canvas.addEventListener('pointermove', (event) => this._onPointerMove(event));
     canvas.addEventListener('pointerleave', () => this._onPointerLeave());
     canvas.addEventListener('pointerup', (event) => this._onPointerUp(event));
-    canvas.addEventListener('wheel', () => { this.rig.autoRotate = false; }, { passive: true });
+    // The camera turns slowly around the scene by itself. Any input, anywhere on the page, stops it.
+    for (const name of INPUT_EVENTS) {
+      window.addEventListener(name, () => { this.rig.autoRotate = false; }, { capture: true, passive: true });
+    }
   }
 
   /** A press stops everything that moves the camera by itself. */
@@ -354,6 +359,7 @@ export class App {
     this.board.show();
     this.photoRow.show(state.photos, this.board.centre);
     this.labels.set('board', [...this.board.ringLabels(), ...this.photoRow.labels()]);
+    this.labels.regions = this._regionsNear(this.board.centre, REGION_NAMES_SHOWN);
     this._refreshStates();
     // The camera always ends at the same place relative to the board, so every board looks the
     // same size. It looks at a point straight under the middle: that lifts the board in the
@@ -364,12 +370,27 @@ export class App {
     this.rig.travelToPose(position, target, BOARD_TRAVEL_SECONDS, BOARD_FOV_KICK);
   }
 
+  /** The `count` regions (category numbers) whose middles are nearest to `point`, nearest first. */
+  _regionsNear(point, count) {
+    const { pos } = this.u.centroids();
+    const regions = [];
+    for (let c = 0; c < this.u.categories.length; c++) {
+      const distance = Math.hypot(pos[c * 3] - point.x, pos[c * 3 + 1] - point.y, pos[c * 3 + 2] - point.z);
+      regions.push({ category: c, distance });
+    }
+    regions.sort((first, second) => first.distance - second.distance);
+    const nearest = [];
+    for (const region of regions.slice(0, count)) nearest.push(region.category);
+    return nearest;
+  }
+
   /** Send the neighbours back to their places on the map and let the rings fade. */
   _hideBoard() {
     this.u.morphTo(this.u.layouts[state.layout], BOARD_MORPH_SECONDS);
     this.board.hide();
     this.photoRow.hide();
     this.labels.set('board', []);
+    this.labels.regions = null;
   }
 
   /** Push selection / fusion / search state into the per-item state attribute and the labels. */
