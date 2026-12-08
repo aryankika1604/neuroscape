@@ -4,6 +4,17 @@
 // ride (which also plays by itself on a first visit), removing an attention head, the
 // control strip and the tower's part of the More menu.
 // The 3D objects themselves are in tower.js.
+//
+// How to read this file. The class remembers what is shown (which floor, which word,
+// which rows, which attention head) and is called in three situations:
+//   a new example   setTrace -> _labels -> overview -> render
+//   every frame     update -> _advanceRide, _followFloor, _updateScene, _updateLabels,
+//                   _updateForFloor, _updatePlayButton
+//   the viewer      keys (_onKey), scrolling (_onWheel), clicks in the picture (app.js
+//                   calls pick and then select, through lab.js), and the buttons that
+//                   render wrote
+// The sections below follow that order: show/hide, camera, floors, selection, story,
+// input, the things laid over the picture, the frame, and last the HTML of the controls.
 
 import * as THREE from 'three';
 import { bus, escapeHtml } from '../core/state.js';
@@ -941,22 +952,34 @@ export class TowerView {
 
   // ----------------------------------------------------------------- labels
 
-  /** The sentence, written along the bottom in reading order with the real tokens. */
+  /** The sentence, written along the bottom in reading order with the real tokens: one label entry per token. */
   _labels() {
-    const tr = this.trace, sc = this.scene;
+    const trace = this.trace;
+    const scene = this.scene;
     this.words = [];
-    const ghost = sc.ghost?.sentence;                          // the untouched run behind an intervention: no text of its own
-    for (const k of sc.towers) {
-      if (k === ghost) continue;
-      const s = tr.sentence(k), color = sc.colorOf(k);
-      s.tokens.forEach((text, p) => {
-        const i = s.start + p;
-        sc.position(i, 0, worldPoint);
-        const entry = { text: plainToken(text), center: true, size: TEXT, minPx: 7, maxPx: 22, color, token: i };
-        this.words.push({ ...entry, pos: [worldPoint.x, -3.4, worldPoint.z + DEPTH / 2], base: 'twr-word', cls: 'twr-word' });
-      });
+    const ghostSentence = scene.ghost?.sentence;               // the untouched run behind a removed head: no text of its own
+    for (const sentenceNumber of scene.towers) {
+      if (sentenceNumber === ghostSentence) continue;
+      const sentence = trace.sentence(sentenceNumber);
+      const color = scene.colorOf(sentenceNumber);
+      for (let position = 0; position < sentence.tokens.length; position++) {
+        const token = sentence.start + position;
+        scene.position(token, 0, worldPoint);
+        this.words.push({
+          text: plainToken(sentence.tokens[position]),
+          center: true,
+          size: TEXT,
+          minPx: 7,
+          maxPx: 22,
+          color,
+          token,
+          pos: [worldPoint.x, SENTENCE_Y, worldPoint.z + DEPTH / 2],     // under the front edge of the token's column
+          base: 'twr-word',
+          cls: 'twr-word',
+        });
+      }
     }
-    this.select(sc.selected);
+    this.select(scene.selected);
     this._setLabels();
     this._cardKey = '';
   }
@@ -1094,7 +1117,12 @@ export class TowerView {
     const scene = this.scene;
     const first = scene.attention.first;
     const note = this.firstNote;
-    const point = first && scene.tilesOn && scene.tiles.footOf(first.token, worldPoint) ? screenPoint(worldPoint.setZ(worldPoint.z + NOTE_FRONT), this.app.camera, this.app.canvas) : null;
+    // the note sits in front of the first word's tile; it is only there close up, and when the tile can be found
+    let point = null;
+    if (first && scene.tilesOn && scene.tiles.footOf(first.token, worldPoint)) {
+      worldPoint.z += NOTE_FRONT;
+      point = screenPoint(worldPoint, this.app.camera, this.app.canvas);
+    }
     if (!point) {
       note.hidden = true;
       return;
@@ -1116,8 +1144,8 @@ export class TowerView {
   _cardSentences() {
     const ghost = this.scene.ghost?.sentence;
     const sentences = [];
-    for (const k of this.scene.towers) {
-      if (k !== ghost) sentences.push(k);
+    for (const sentence of this.scene.towers) {
+      if (sentence !== ghost) sentences.push(sentence);
     }
     return sentences;
   }
@@ -1189,36 +1217,72 @@ export class TowerView {
 
   // ------------------------------------------------------------------ frame
 
+  /** Called once per frame: move on, then bring everything on screen up to date. */
   update(dt, time) {
-    const tr = this.trace, sc = this.scene, rig = this.app.rig;
-    if (!tr || !this.visible) return;
+    if (!this.trace || !this.visible) return;
+    this._advanceRide(dt);
+    this._followFloor(dt);
+    this._updateScene(dt, time);
+    this._updateLabels();
+    this._updateForFloor();
+    this._updatePlayButton();
+  }
 
-    if (this.playing && !rig.travel) {
-      this.floorTarget = Math.min(tr.L, this.floorTarget + dt * this.playRate);
-      if (this.floorTarget >= tr.L) this.playing = false;
+  /** Move the wanted floor on while a ride is going: the plain ride at a steady rate, or the story. */
+  _advanceRide(dt) {
+    const topFloor = this.trace.L;
+    if (this.playing && !this.app.rig.travel) {
+      this.floorTarget = Math.min(topFloor, this.floorTarget + dt * this.playRate);
+      if (this.floorTarget >= topFloor) this.playing = false;
     }
     if (this.story) this._storyFrame(dt);
-    const k = 1 - Math.exp(-dt * 9);
-    const ease = (from, to) => (Math.abs(to - from) < 1e-3 ? to : from + (to - from) * k);
-    sc.floor = ease(sc.floor, this.floorTarget);
+  }
+
+  /**
+   * Let the floor that is shown, and the camera, follow the wanted floor smoothly: each
+   * frame they cover a share of what is left. 1 - exp(-rate * dt) is that share; it makes
+   * the movement look the same at any frame rate.
+   */
+  _followFloor(dt) {
+    const scene = this.scene;
+    const rig = this.app.rig;
+    const share = 1 - Math.exp(-dt * FLOOR_FOLLOW);
+    scene.floor = approach(scene.floor, this.floorTarget, share);
 
     // Gliding between floors moves the camera and its orbit centre by the same amount, so
     // whatever angle the viewer has chosen is kept and orbiting keeps working on the way.
     if (this.pose === 'floor' && !rig.travel && rig.mode === 'orbit') {
-      const next = ease(this.camFloor, this.floorTarget);
-      const dy = (next - this.camFloor) * DY;
-      if (dy !== 0) { this.app.camera.position.y += dy; rig.controls.target.y += dy; }
+      const next = approach(this.camFloor, this.floorTarget, share);
+      const rise = (next - this.camFloor) * DY;
+      if (rise !== 0) {
+        this.app.camera.position.y += rise;
+        rig.controls.target.y += rise;
+      }
       this.camFloor = next;
     }
-    sc.focus += ((this.pose === 'floor' ? 1 : 0) - sc.focus) * (1 - Math.exp(-dt * 4));
-    sc.tilesOn = this.pose === 'floor';                        // close up: word tiles; whole tower: spheres
-    sc.update(dt, time);
-    // Close up, only the current floor is drawn in full: its own guess, and the bridges on it.
+    // the scene fades between its two looks: 1 = close up on a floor, 0 = the whole tower
+    const wantedFocus = this.pose === 'floor' ? 1 : 0;
+    scene.focus += (wantedFocus - scene.focus) * (1 - Math.exp(-dt * FOCUS_FOLLOW));
+  }
+
+  /** Tell the 3D scene what to show (tiles or spheres) and let it bring its objects up to date. */
+  _updateScene(dt, time) {
+    const scene = this.scene;
     const closeUp = this.pose === 'floor';
-    sc.slab = closeUp ? 0 : Infinity;
-    for (const w of this.words) w.hide = sc.tilesOn;           // close up the tiles carry the words
-    if (sc.attentionVersion !== this._attentionSeen) {
-      this._attentionSeen = sc.attentionVersion;
+    scene.tilesOn = closeUp;                                   // close up: word tiles; whole tower: spheres
+    scene.update(dt, time);
+    // Close up, only the current floor is drawn in full: its own guess, and the bridges on it.
+    scene.slab = closeUp ? 0 : Infinity;
+    for (const word of this.words) {
+      word.hide = scene.tilesOn;                               // close up the tiles carry the words
+    }
+  }
+
+  /** Keep the labels that sit in the picture where they belong, and make them again when the attention shown has changed. */
+  _updateLabels() {
+    const scene = this.scene;
+    if (scene.attentionVersion !== this._attentionSeen) {
+      this._attentionSeen = scene.attentionVersion;
       this._makeHints();
       this._makeShareLabels();
     }
@@ -1227,95 +1291,193 @@ export class TowerView {
     this._updateFloorKey();
     this._updateFirstNote();
     if (this.lineChoice && !this._lineChoiceStillShown()) this._clearLine();
+  }
 
-    const whole = Math.round(sc.floor);
-    if (whole !== this._whole) { this._whole = whole; this._readouts(); }
-    const cardKey = `${whole}|${sc.towers.join()}`;
-    if (cardKey !== this._cardKey) { this._cardKey = cardKey; this._fillCards(whole); }
+  /**
+   * The read-outs, the answer cards, the meters and the drawer only change when the whole
+   * floor, the rows, the selection or the head change. Each has a "key", a short text made
+   * of what it depends on, and is written again only when its key is a new one. Their
+   * places on screen are set on every frame.
+   */
+  _updateForFloor() {
+    const scene = this.scene;
+    const floor = Math.round(scene.floor);
+    if (floor !== this._whole) {
+      this._whole = floor;
+      this._readouts();
+    }
+    const cardKey = `${floor}|${scene.towers.join()}`;
+    if (cardKey !== this._cardKey) {
+      this._cardKey = cardKey;
+      this._fillCards(floor);
+    }
     this._placeCards();
-    const meterKey = `${whole}|${sc.towers.join()}|${sc.selected}|${sc.tilesOn}`;
-    if (meterKey !== this._meterKey) { this._meterKey = meterKey; this._fillMeters(whole); }
+    const meterKey = `${floor}|${scene.towers.join()}|${scene.selected}|${scene.tilesOn}`;
+    if (meterKey !== this._meterKey) {
+      this._meterKey = meterKey;
+      this._fillMeters(floor);
+    }
     this._placeMeters();
-    const key = `${whole}|${sc.selected}|${sc.head}|${this.drawerOpen}|${sc.towers.join()}`;
-    if (key !== this._drawerKey) { this._drawerKey = key; this._drawer(); }
-    const play = this.el.querySelector('#tw-play');
-    if (play) { const label = this.riding ? 'Pause' : 'Play'; if (play.textContent !== label) play.textContent = label; }
+    const drawerKey = `${floor}|${scene.selected}|${scene.head}|${this.drawerOpen}|${scene.towers.join()}`;
+    if (drawerKey !== this._drawerKey) {
+      this._drawerKey = drawerKey;
+      this._drawer();
+    }
+  }
+
+  /** The Play button says Pause while a ride is going. */
+  _updatePlayButton() {
+    const button = this.el.querySelector('#tw-play');
+    if (!button) return;
+    const label = this.riding ? 'Pause' : 'Play';
+    if (button.textContent !== label) button.textContent = label;
   }
 
   // --------------------------------------------------------------------- UI
 
+  /**
+   * Write the control strip, the tower's part of the More menu and the ruler. In order:
+   * the HTML of the strip, then the listeners of its buttons, then the menu and the ruler.
+   */
   render() {
     if (!this.visible || !this.lab.active) return;
-    const tr = this.trace;
-    if (!tr) { this.el.innerHTML = '<div class="row muted">Loading the model’s activations…</div>'; this.el.hidden = false; return; }
-    const ex = this.lab.index?.examples ?? [];
-    const iv = tr.intervention;
-    const pct = (p) => `${Math.round(p * 100)}%`, word = (t) => escapeHtml(plainToken(t));
-    // one line: what was removed and what it did to the answer, or what the clicked attention line is
-    const note = iv
-      ? `<span>Floor ${iv.layer} · head ${iv.head + 1} removed: <b>${word(iv.before.text)} ${pct(iv.before.p)}</b> → <b>${word(iv.after.text)} ${pct(iv.after.p)}</b>${iv.after.text !== iv.before.text ? ` · ${word(iv.before.text)} now ${pct(iv.beforeNow)}` : ''}</span><button id="tw-reset" title="Back to the untouched model">Reset</button>`
-      : this.lineChoice ? `<span>Head ${this.lineChoice.head + 1} carries ${pct(this.lineChoice.share)} of this look</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${this.lineChoice.head + 1}</button>` : '';
-    // The examples with their own button, and the name of the current one if it has no button.
-    let exampleButtons = '';
-    let currentHasButton = false;
-    for (const example of ex) {
-      if (!example.button) continue;
-      const isCurrent = example.id === this.lab.exampleId;
-      if (isCurrent) currentHasButton = true;
-      exampleButtons += `<button class="example${isCurrent ? ' active' : ''}" data-example="${escapeHtml(example.id)}" aria-pressed="${isCurrent}">${escapeHtml(example.title)}</button>`;
+    if (!this.trace) {
+      this.el.innerHTML = '<div class="row muted">Loading the model’s activations…</div>';
+      this.el.hidden = false;
+      return;
     }
-    let otherName = '';
-    if (!currentHasButton) {
-      const entry = this.lab.exampleEntry();
-      const name = entry ? entry.title : 'Your text';
-      otherName = `<span id="tw-name" title="What is shown now. More examples are in the More menu.">${escapeHtml(name)}</span>`;
-    }
-    const playTitle = tr.story.length
-      ? `Ride up the tower with ${tr.story.length} short captions (Space). Every caption is checked against the model.`
-      : 'Ride from the bottom floor to the top (Space)';
-    this.el.innerHTML = `
-      <div class="row tower">
-        <span id="tw-examples" role="group" aria-label="Examples">${exampleButtons}</span>
-        ${otherName}
-        <button id="tw-down" title="Down one floor (↓ or scroll)" aria-label="Down one floor">▼</button>
-        <span class="title" id="tw-floor"></span>
-        <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
-        <button id="tw-play" class="primary" title="${playTitle}">Play</button>
-      </div>
-      ${note ? `<div class="row tower note">${note}</div>` : ''}
-      ${this.textOpen ? `<div class="row tower">
-        <textarea id="tw-text" rows="2" spellcheck="false" placeholder="One sentence per line, up to ${this.lab.server?.maxSentences ?? 4}"></textarea>
-        <button id="tw-run" class="primary"${this.lab.busy ? ' disabled' : ''}>${this.lab.busy ? 'Running…' : 'Run the model'}</button>
-        <button id="tw-text-close" aria-label="Close" title="Close (Esc)">×</button>
-      </div>` : ''}`;
+    this.el.innerHTML = this._stripHtml();
     this.el.hidden = false;
-    const $ = (id) => this.el.querySelector(id);
-    for (const button of this.el.querySelectorAll('[data-example]')) {
-      button.addEventListener('click', () => this._openExample(button.dataset.example));
-    }
-    $('#tw-down').addEventListener('click', () => this.stepFloor(-1));
-    $('#tw-up').addEventListener('click', () => this.stepFloor(1));
-    $('#tw-play').addEventListener('click', () => this.play());
-    $('#tw-reset')?.addEventListener('click', () => this.lab.resetIntervention());
-    $('#tw-remove')?.addEventListener('click', () => this.removeHead());
-    if (this.textOpen) {
-      const text = $('#tw-text');
-      text.value = this._typed ?? '';
-      text.addEventListener('input', () => { this._typed = text.value; });
-      $('#tw-text-close').addEventListener('click', () => { this.textOpen = false; this.render(); });
-      $('#tw-run').addEventListener('click', () => {
-        const lines = text.value.split('\n').map((x) => x.trim()).filter(Boolean);
-        if (!lines.length) { toast('Type at least one sentence.'); return; }
-        this.lab.runCustom(lines.slice(0, this.lab.server?.maxSentences ?? 4));
-      });
-    }
+    this._listenToStrip();
+    if (this.textOpen) this._listenToTextRow();
     this._renderMore();
 
     // the ruler: one mark per floor, the top floor at the top
     this.ruler.innerHTML = this._rulerHtml();
     this.ruler.hidden = false;
+    // everything was written anew: have the next frame fill in the floor number and the drawer
     this._whole = -1;
     this._drawerKey = '';
+  }
+
+  /** The HTML of the strip: one row of buttons, then a note if there is one, then the text row if it is open. */
+  _stripHtml() {
+    return `
+      <div class="row tower">
+        <span id="tw-examples" role="group" aria-label="Examples">${this._exampleButtonsHtml()}</span>
+        ${this._currentNameHtml()}
+        <button id="tw-down" title="Down one floor (↓ or scroll)" aria-label="Down one floor">▼</button>
+        <span class="title" id="tw-floor"></span>
+        <button id="tw-up" title="Up one floor (↑ or scroll)" aria-label="Up one floor">▲</button>
+        <button id="tw-play" class="primary" title="${this._playTitle()}">Play</button>
+      </div>
+      ${this._noteRowHtml()}
+      ${this._textRowHtml()}`;
+  }
+
+  /** One button for every example that has its own button; the current one is marked. */
+  _exampleButtonsHtml() {
+    let html = '';
+    for (const example of this.lab.index?.examples ?? []) {
+      if (!example.button) continue;
+      const isCurrent = example.id === this.lab.exampleId;
+      let classes = 'example';
+      if (isCurrent) classes += ' active';
+      html += `<button class="${classes}" data-example="${escapeHtml(example.id)}" aria-pressed="${isCurrent}">${escapeHtml(example.title)}</button>`;
+    }
+    return html;
+  }
+
+  /**
+   * The name of what is shown now, when it has no button of its own: an example from the
+   * More menu, or the viewer's own text. Empty when the current example has a button.
+   */
+  _currentNameHtml() {
+    for (const example of this.lab.index?.examples ?? []) {
+      if (example.button && example.id === this.lab.exampleId) return '';
+    }
+    const entry = this.lab.exampleEntry();
+    const name = entry ? entry.title : 'Your text';
+    return `<span id="tw-name" title="What is shown now. More examples are in the More menu.">${escapeHtml(name)}</span>`;
+  }
+
+  /** What the Play button says it will do when the pointer rests on it. */
+  _playTitle() {
+    const captions = this.trace.story.length;
+    if (captions === 0) return 'Ride from the bottom floor to the top (Space)';
+    return `Ride up the tower with ${captions} short captions (Space). Every caption is checked against the model.`;
+  }
+
+  /**
+   * One line under the buttons: what was removed and what that did to the answer, or what
+   * the clicked attention line is. Empty when there is neither.
+   */
+  _noteRowHtml() {
+    const removal = this.trace.intervention;
+    let note = '';
+    if (removal) note = removalNoteHtml(removal);
+    else if (this.lineChoice) note = lineNoteHtml(this.lineChoice);
+    if (!note) return '';
+    return `<div class="row tower note">${note}</div>`;
+  }
+
+  /** The row where a sentence can be typed, if it is open. */
+  _textRowHtml() {
+    if (!this.textOpen) return '';
+    const disabled = this.lab.busy ? ' disabled' : '';
+    const runLabel = this.lab.busy ? 'Running…' : 'Run the model';
+    return `<div class="row tower">
+        <textarea id="tw-text" rows="2" spellcheck="false" placeholder="One sentence per line, up to ${this._maxSentences()}"></textarea>
+        <button id="tw-run" class="primary"${disabled}>${runLabel}</button>
+        <button id="tw-text-close" aria-label="Close" title="Close (Esc)">×</button>
+      </div>`;
+  }
+
+  /** How many typed sentences the model is run on. */
+  _maxSentences() {
+    return this.lab.server?.maxSentences ?? DEFAULT_MAX_SENTENCES;
+  }
+
+  /** Say what the buttons of the strip do. */
+  _listenToStrip() {
+    const strip = this.el;
+    for (const button of strip.querySelectorAll('[data-example]')) {
+      button.addEventListener('click', () => this._openExample(button.dataset.example));
+    }
+    strip.querySelector('#tw-down').addEventListener('click', () => this.stepFloor(-1));
+    strip.querySelector('#tw-up').addEventListener('click', () => this.stepFloor(1));
+    strip.querySelector('#tw-play').addEventListener('click', () => this.play());
+    strip.querySelector('#tw-reset')?.addEventListener('click', () => this.lab.resetIntervention());
+    strip.querySelector('#tw-remove')?.addEventListener('click', () => this.removeHead());
+  }
+
+  /** The text row: remember what is typed (the strip is written again often), and its two buttons. */
+  _listenToTextRow() {
+    const strip = this.el;
+    const text = strip.querySelector('#tw-text');
+    text.value = this._typed;
+    text.addEventListener('input', () => {
+      this._typed = text.value;
+    });
+    strip.querySelector('#tw-text-close').addEventListener('click', () => {
+      this.textOpen = false;
+      this.render();
+    });
+    strip.querySelector('#tw-run').addEventListener('click', () => this._runTyped(text.value));
+  }
+
+  /** Run the model on what was typed: one sentence per line, empty lines left out. */
+  _runTyped(typed) {
+    const sentences = [];
+    for (const line of typed.split('\n')) {
+      const sentence = line.trim();
+      if (sentence) sentences.push(sentence);
+    }
+    if (!sentences.length) {
+      toast('Type at least one sentence.');
+      return;
+    }
+    this.lab.runCustom(sentences.slice(0, this._maxSentences()));
   }
 
   /** Load one of the recorded examples; say so if its file cannot be read. */
@@ -1373,10 +1535,10 @@ export class TowerView {
     find('#tw-whole').addEventListener('click', () => this.overview());
     find('#tw-compare').addEventListener('click', () => { this.stopStory(); this.setCompare(!this.compare); });
     find('#tw-head').value = String(this.scene.head);
-    find('#tw-head').addEventListener('change', (e) => this.setHead(Number(e.target.value)));
-    find('#tw-cut')?.addEventListener('change', (e) => {
-      const record = recorded[Number(e.target.value)];
-      if (e.target.value === '') this.lab.resetIntervention();
+    find('#tw-head').addEventListener('change', (event) => this.setHead(Number(event.target.value)));
+    find('#tw-cut')?.addEventListener('change', (event) => {
+      const record = recorded[Number(event.target.value)];
+      if (event.target.value === '') this.lab.resetIntervention();
       else if (record) this.removeHead(record.layer, record.head, 0);       // recordings are of the first sentence
     });
   }
@@ -1401,67 +1563,154 @@ export class TowerView {
     return html;
   }
 
-  _headName() { return this.scene.head < 0 ? `average of ${this.trace.H} heads` : `head ${this.scene.head + 1}`; }
+  /** The attention head that is shown, in words: "head 4", or "average of 16 heads". */
+  _headName() {
+    if (this.scene.head < 0) return `average of ${this.trace.H} heads`;
+    return `head ${this.scene.head + 1}`;
+  }
 
-  /** Details of the selected token on the current floor. Numbers and short labels only. */
+  /**
+   * The drawer: details of the selected token on the current floor. Numbers and short
+   * labels only. From top to bottom: how much the word changed, the next-word guesses,
+   * where it looks, and the same word in other sentences.
+   */
   _drawer() {
-    const tr = this.trace, sc = this.scene, i = sc.selected;
-    if (!this.visible || !this.lab.active || !tr || !this.drawerOpen || i < 0 || !sc.shown(i)) { this.panel.hidden = true; return; }
-    const layer = Math.round(sc.floor), tok = tr.tokens[i], sent = tr.sentence(tok.sentence);
-    const color = sc.colorOf(tok.sentence);
-    const bar = (p) => `<i class="bar" style="width:${Math.max(2, Math.min(100, p * 100)).toFixed(0)}%"></i>`;
+    const trace = this.trace;
+    const scene = this.scene;
+    const token = scene.selected;
+    if (!this.visible || !this.lab.active || !trace || !this.drawerOpen || token < 0 || !scene.shown(token)) {
+      this.panel.hidden = true;
+      return;
+    }
+    const layer = Math.round(scene.floor);
+    const info = trace.tokens[token];
+    const sentence = trace.sentence(info.sentence);
+    const color = scene.colorOf(info.sentence);
+    const attentionRow = trace.attentionRow(token, layer, scene.head);       // nothing on floor 0
+    const twins = this._twinsElsewhere(token);
 
-    const guesses = tr.lens(layer, i).map((c) =>
-      `<div class="nb static" style="color:var(--purple)"><span class="dot"></span><span class="l">${escapeHtml(showToken(c.text))}</span><span class="s">${(c.p * 100).toFixed(0)}%</span>${bar(c.p)}</div>`).join('');
-
-    const row = tr.attentionRow(i, layer, sc.head);
-    const looks = row
-      ? [...row].sort((x, y) => y.w - x.w).slice(0, 4).map((r) =>
-        `<div class="nb" data-i="${r.i}" style="color:${color}"><span class="dot"></span><span class="l">${r.i === i ? 'itself' : escapeHtml(showToken(tr.tokens[r.i].text))}</span><span class="s">${(r.w * 100).toFixed(0)}%</span>${bar(r.w)}</div>`).join('')
-      : '<div class="note">Floor 0 is the input: no attention yet</div>';
-
-    // the same word in another sentence, but only in sentences this example offers in the tower
-    const twins = tr.twins(i).filter((j) => tr.tokens[j].sentence !== tok.sentence && (tr.tokens[j].sentence < this.sentenceLimit || sc.shown(j)));
-    const spark = (j) => {
-      const w = 150, h = 30;
-      const pts = Array.from({ length: tr.L + 1 }, (_, l) => `${(l / tr.L * w).toFixed(1)},${(h - 3 - Math.max(0, tr.cos(l, i, j)) * (h - 6)).toFixed(1)}`).join(' ');
-      const x = (layer / tr.L * w).toFixed(1);
-      return `<svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Similarity on every floor"><polyline points="${pts}" fill="none" stroke="#78e5d7" stroke-width="1.6"/><line x1="${x}" x2="${x}" y1="0" y2="${h}" stroke="#b4a2ff" stroke-width="1.6"/></svg>`;
-    };
-    const same = twins.map((j) => {
-      const t = tr.tokens[j];
-      return `<div class="twin" data-i="${j}" title="Cosine similarity of the two 1,024-number states on every floor; the line marks this floor"><span class="dot" style="color:${sc.colorOf(t.sentence)}"></span>
-        <span class="where">sentence ${t.sentence + 1}</span>${spark(j)}<span class="s">${tr.cos(layer, i, j).toFixed(2)}</span></div>`;
-    }).join('');
-
-    // how much this word changed on its way up to this floor, as a bar (the same value as the tile's brightness)
-    let changed = '';
-    if (layer > 0) {
-      changed = `<h3 title="How much this word’s internal state changed between the floor below and this one.">Changed on this floor</h3>
-        <div class="nb static change" style="color:${color}"><span class="dot"></span><span class="l">since the floor below</span><span class="s"></span>${bar(tr.changeShare(layer, i))}</div>`;
+    let guessNote = 'Rough on early floors';
+    if (layer === trace.L) guessNote = 'Top floor: the model’s real output';
+    let looksNote = '';
+    if (attentionRow) looksNote = '<div class="note">Where it looks, not why</div>';
+    let twinsPart = '';
+    if (twins.length) {
+      twinsPart = `<h3 title="How alike this token’s state is to the same token in the other sentence, measured in all 1,024 dimensions.">Same word elsewhere</h3>${this._twinsHtml(token, twins, layer)}`;
     }
     this.panel.innerHTML = `
       <button class="x" aria-label="Close">×</button>
-      <h2>${escapeHtml(plainToken(tok.text))}</h2>
-      <div class="cat"><span class="dot" style="color:${color}"></span>sentence ${tok.sentence + 1} · word ${tok.pos + 1} of ${sent.tokens.length} · floor ${layer}</div>
-      ${changed}
+      <h2>${escapeHtml(plainToken(info.text))}</h2>
+      <div class="cat"><span class="dot" style="color:${color}"></span>sentence ${info.sentence + 1} · word ${info.pos + 1} of ${sentence.tokens.length} · floor ${layer}</div>
+      ${this._changedHtml(token, layer, color)}
       <h3 title="The model’s read-out applied to this token on this floor: its five most likely next words.">Next-word guess</h3>
-      ${guesses}
-      <div class="note">${layer === tr.L ? 'Top floor: the model’s real output' : 'Rough on early floors'}</div>
+      ${this._guessesHtml(token, layer)}
+      <div class="note">${guessNote}</div>
       <h3 title="The share of this token’s attention that goes to each earlier token on this floor.">Looks at · ${this._headName()}</h3>
-      ${looks}
-      ${row ? '<div class="note">Where it looks, not why</div>' : ''}
-      ${twins.length ? `<h3 title="How alike this token’s state is to the same token in the other sentence, measured in all 1,024 dimensions.">Same word elsewhere</h3>${same}` : ''}`;
+      ${this._looksHtml(token, attentionRow, color)}
+      ${looksNote}
+      ${twinsPart}`;
     this.panel.hidden = false;
-    this.panel.querySelector('.x').addEventListener('click', () => this.select(-1));
-    this.panel.querySelectorAll('[data-i]').forEach((r) => r.addEventListener('click', () => { this.select(Number(r.dataset.i)); this.drawerOpen = true; }));
+    this._listenToDrawer();
   }
 
+  /** The close button of the drawer, and its rows that stand for a token: a click selects that token. */
+  _listenToDrawer() {
+    this.panel.querySelector('.x').addEventListener('click', () => this.select(-1));
+    for (const row of this.panel.querySelectorAll('[data-i]')) {
+      row.addEventListener('click', () => {
+        this.select(Number(row.dataset.i));
+        this.drawerOpen = true;
+      });
+    }
+  }
+
+  /** How much this word changed on its way up to this floor, as a bar (the same value as the tile's brightness). */
+  _changedHtml(token, layer, color) {
+    if (layer === 0) return '';                                // floor 0 is the input: nothing is below it
+    const row = drawerRowHtml(`class="nb static change" style="color:${color}"`, 'since the floor below', '', this.trace.changeShare(layer, token));
+    return `<h3 title="How much this word’s internal state changed between the floor below and this one.">Changed on this floor</h3>
+        ${row}`;
+  }
+
+  /** The model's most likely next words after this token on this floor, one row each. */
+  _guessesHtml(token, layer) {
+    let html = '';
+    for (const guess of this.trace.lens(layer, token)) {
+      const share = `${(guess.p * 100).toFixed(0)}%`;
+      html += drawerRowHtml('class="nb static" style="color:var(--purple)"', escapeHtml(showToken(guess.text)), share, guess.p);
+    }
+    return html;
+  }
+
+  /** The tokens this one looks at most, largest share first. A click on a row selects that token. */
+  _looksHtml(token, attentionRow, color) {
+    if (!attentionRow) return '<div class="note">Floor 0 is the input: no attention yet</div>';
+    const largestFirst = [...attentionRow].sort((one, other) => other.w - one.w);      // a sorted copy; w is the share
+    let html = '';
+    for (const entry of largestFirst.slice(0, DRAWER_LOOKS)) {
+      let name = 'itself';
+      if (entry.i !== token) name = escapeHtml(showToken(this.trace.tokens[entry.i].text));
+      const share = `${(entry.w * 100).toFixed(0)}%`;
+      html += drawerRowHtml(`class="nb" data-i="${entry.i}" style="color:${color}"`, name, share, entry.w);
+    }
+    return html;
+  }
+
+  /**
+   * The same word in other sentences. Only sentences that this example offers in the tower
+   * count (see sentenceLimit), and any sentence that is shown now.
+   */
+  _twinsElsewhere(token) {
+    const trace = this.trace;
+    const ownSentence = trace.tokens[token].sentence;
+    const twins = [];
+    for (const twin of trace.twins(token)) {
+      const sentence = trace.tokens[twin].sentence;
+      if (sentence === ownSentence) continue;
+      if (sentence < this.sentenceLimit || this.scene.shown(twin)) twins.push(twin);
+    }
+    return twins;
+  }
+
+  /** One row per twin: which sentence it is in, a small chart of the similarity on every floor, and the value on this floor. */
+  _twinsHtml(token, twins, layer) {
+    const trace = this.trace;
+    let html = '';
+    for (const twin of twins) {
+      const sentence = trace.tokens[twin].sentence;
+      const alike = trace.cos(layer, token, twin).toFixed(2);
+      html += `<div class="twin" data-i="${twin}" title="Cosine similarity of the two 1,024-number states on every floor; the line marks this floor"><span class="dot" style="color:${this.scene.colorOf(sentence)}"></span>
+        <span class="where">sentence ${sentence + 1}</span>${this._sparkline(token, twin, layer)}<span class="s">${alike}</span></div>`;
+    }
+    return html;
+  }
+
+  /**
+   * A small line chart (SVG): the cosine similarity of two tokens on every floor, from floor
+   * 0 on the left to the top floor on the right, 1 at the top and 0 (or less) at the bottom.
+   * A vertical line marks the current floor.
+   */
+  _sparkline(token, twin, layer) {
+    const trace = this.trace;
+    const points = [];
+    for (let floor = 0; floor <= trace.L; floor++) {
+      const x = floor / trace.L * SPARK_WIDTH;
+      const alike = Math.max(0, trace.cos(floor, token, twin));
+      const y = SPARK_HEIGHT - SPARK_PAD - alike * (SPARK_HEIGHT - 2 * SPARK_PAD);
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    const markX = (layer / trace.L * SPARK_WIDTH).toFixed(1);
+    return `<svg width="100%" height="${SPARK_HEIGHT}" viewBox="0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Similarity on every floor"><polyline points="${points.join(' ')}" fill="none" stroke="#78e5d7" stroke-width="1.6"/><line x1="${markX}" x2="${markX}" y1="0" y2="${SPARK_HEIGHT}" stroke="#b4a2ff" stroke-width="1.6"/></svg>`;
+  }
+
+  /** Write the floor number into the strip and mark that floor on the ruler. */
   _readouts() {
-    const tr = this.trace, whole = this._whole;
-    const n = this.el.querySelector('#tw-floor');
-    if (n) n.textContent = `Floor ${whole} of ${tr.L}`;
-    this.ruler.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('now', Number(b.dataset.f) === whole));
+    const floor = this._whole;
+    const label = this.el.querySelector('#tw-floor');
+    if (label) label.textContent = `Floor ${floor} of ${this.trace.L}`;
+    for (const mark of this.ruler.querySelectorAll('[data-f]')) {
+      mark.classList.toggle('now', Number(mark.dataset.f) === floor);
+    }
   }
 }
 
@@ -1537,4 +1786,51 @@ function glideSeconds(fromFloor, toFloor) {
   if (fromFloor === toFloor) return 0;
   const seconds = Math.abs(toFloor - fromFloor) * GLIDE_PER_FLOOR;
   return Math.min(GLIDE_MAX, Math.max(GLIDE_MIN, seconds));
+}
+
+/** One step of a smooth approach: from `from`, cover `share` of the way to `to`. Once it is nearly there it lands exactly. */
+function approach(from, to, share) {
+  if (Math.abs(to - from) < ARRIVED) return to;
+  return from + (to - from) * share;
+}
+
+/** A token as it is written in a sentence of the strip, safe to put into HTML. */
+function wordHtml(text) {
+  return escapeHtml(plainToken(text));
+}
+
+/**
+ * The note after a head was removed, for example
+ * "Floor 1 · head 4 removed: Tokyo 47% → a 14% · Tokyo now 0%", and the Reset button.
+ * The last part is only there when the top guess became another word.
+ */
+function removalNoteHtml(removal) {
+  const before = `${wordHtml(removal.before.text)} ${percent(removal.before.p)}`;
+  const after = `${wordHtml(removal.after.text)} ${percent(removal.after.p)}`;
+  let text = `Floor ${removal.layer} · head ${removal.head + 1} removed: <b>${before}</b> → <b>${after}</b>`;
+  if (removal.after.text !== removal.before.text) {
+    text += ` · ${wordHtml(removal.before.text)} now ${percent(removal.beforeNow)}`;
+  }
+  return `<span>${text}</span><button id="tw-reset" title="Back to the untouched model">Reset</button>`;
+}
+
+/** The note about the attention line that was clicked, and the button that removes its head. */
+function lineNoteHtml(choice) {
+  const headNumber = choice.head + 1;
+  const text = `Head ${headNumber} carries ${percent(choice.share)} of this look`;
+  return `<span>${text}</span><button id="tw-remove" title="Run the model again without this head (Delete)">Remove head ${headNumber}</button>`;
+}
+
+/**
+ * One row of the drawer: a dot, a label, a value and a bar. `attributes` are the row's
+ * own HTML attributes (its classes and colour), `share` (0 to 1) is the length of the bar.
+ */
+function drawerRowHtml(attributes, label, value, share) {
+  return `<div ${attributes}><span class="dot"></span><span class="l">${label}</span><span class="s">${value}</span>${drawerBarHtml(share)}</div>`;
+}
+
+/** A bar of the drawer: its width is the share as a percentage, but never so short that it cannot be seen. */
+function drawerBarHtml(share) {
+  const width = Math.max(2, Math.min(100, share * 100));
+  return `<i class="bar" style="width:${width.toFixed(0)}%"></i>`;
 }
