@@ -80,9 +80,21 @@ function linkOpensMap(params) {
   for (const name of MAP_PARAMS) {
     if (params.has(name)) return true;
   }
-  // layer= alone means the Layers mode of the map (with mode=llm it is another word for floor=)
-  if (params.has('layer') && mode !== 'llm') return true;
+  if (layerMeansMapLayer(params)) return true;
   return false;
+}
+
+/**
+ * layer= has two meanings. In a link to the lab (mode=llm, or any other lab parameter such as view= or trace=)
+ * it is another word for floor=. On its own it means the Layers mode of the map.
+ */
+function layerMeansMapLayer(params) {
+  if (!params.has('layer')) return false;
+  if (params.get('mode') === 'llm') return false;
+  for (const name of LAB_PARAMS) {
+    if (name !== 'layer' && params.has(name)) return false;
+  }
+  return true;
 }
 
 // A URL can open the app in a particular state, e.g.
@@ -129,7 +141,7 @@ function applySelectionLink(app, params) {
 async function applyModeLink(app, tour, params) {
   if (params.get('mode')) app.setMode(params.get('mode'));
   if (state.mode === 'llm') await openLab(app.lab, params);
-  if (params.get('layer') && params.get('mode') !== 'llm') {
+  if (params.get('layer') && layerMeansMapLayer(params)) {
     app.setMode('layers');
     setTimeout(() => app.setLayer(Number(params.get('layer'))), LAYER_LINK_DELAY_MS);
   }
