@@ -525,9 +525,19 @@ export class TowerView {
     const steps = this.trace?.story ?? [];
     if (!steps.length) return;
     this.playing = false;
-    this.story = { i: -1, t: 0, last: Math.min(steps.length - 1, last), hold, done: false };
-    if (instant) { this.floorTarget = this.camFloor = this.scene.floor = steps[0].layer; this.pose = 'overview'; }
-    this._storyStep(0, instant ? 0.05 : 1.0);
+    const lastStep = Math.min(steps.length - 1, last);
+    this.story = { i: -1, t: 0, last: lastStep, hold, done: false };
+    let travel = TRAVEL_FLOOR;
+    if (instant) {
+      // the first step's floor is shown at once, and the camera flies there almost at once
+      const firstFloor = steps[0].layer;
+      this.floorTarget = firstFloor;
+      this.camFloor = firstFloor;
+      this.scene.floor = firstFloor;
+      this.pose = 'overview';
+      travel = TRAVEL_AT_ONCE;
+    }
+    this._storyStep(0, travel);
   }
 
   /**
@@ -535,47 +545,87 @@ export class TowerView {
    * appears (computed from the trace, see Trace.answer), and stops there.
    */
   firstLook() {
-    const tr = this.trace, answer = tr?.answer(0);
-    if (!this.visible || !tr || !answer || tr.intervention || !tr.story.length) return;
-    const at = tr.story.findIndex((s) => s.sentence === 0 && s.layer >= answer.floor);
-    this.startStory({ last: at < 0 ? Infinity : at, hold: HOLD_FIRST, instant: true });
+    const trace = this.trace;
+    if (!this.visible || !trace) return;
+    const answer = trace.answer(0);
+    if (!answer || trace.intervention || !trace.story.length) return;
+    // the ride stops at the first step about the first sentence that is on the answer's floor or above
+    let lastStep = Infinity;
+    for (let n = 0; n < trace.story.length; n++) {
+      const step = trace.story[n];
+      if (step.sentence === 0 && step.layer >= answer.floor) {
+        lastStep = n;
+        break;
+      }
+    }
+    this.startStory({ last: lastStep, hold: HOLD_FIRST, instant: true });
   }
 
-  /** Arrive at step i: its caption, its token, and the camera on its floor. */
-  _storyStep(i, travel = 1.0) {
-    const tr = this.trace, step = tr.story[i];
-    this.story.i = i;
+  /** Arrive at a step of the story: its rows, its token, its attention head, the camera on its floor, its caption. */
+  _storyStep(stepNumber, travel = TRAVEL_FLOOR) {
+    const trace = this.trace;
+    const step = trace.story[stepNumber];
+    this.story.i = stepNumber;
     this.story.t = 0;                                          // seconds here, counted once the camera has arrived
-    const wantCompare = tr.meta.storyCompare || step.sentence > 0 || this.compare;
-    this.setCompare(wantCompare, step.sentence > 0 ? step.sentence : this.compareWith);
-    const token = tr.at(step.sentence, step.pos);
+    // a step about another sentence needs that sentence as the second row
+    const wantCompare = trace.meta.storyCompare || step.sentence > 0 || this.compare;
+    let secondRow = this.compareWith;
+    if (step.sentence > 0) secondRow = step.sentence;
+    this.setCompare(wantCompare, secondRow);
+    const token = trace.at(step.sentence, step.pos);
     this.select(token);
     // close up on a word that other sentences share, the drawer gives the exact similarities the caption talks about
-    this.drawerOpen = !step.whole && tr.twins(token).some((j) => tr.tokens[j].sentence !== step.sentence && this.scene.shown(j));
+    this.drawerOpen = !step.whole && this._hasShownTwin(token);
     this._drawerKey = '';
     this.setHead(step.head ?? -1);
     this.floorTarget = step.layer;
     // a step about "every floor" is shown on the whole tower; its floor is only highlighted
-    if (step.whole) this.overview(1.2);
+    if (step.whole) this.overview(TRAVEL_STORY_WHOLE);
     else if (this.pose !== 'floor') this._enterFloor(step.layer, travel);
-    this.caption.innerHTML = `<span>${escapeHtml(step.text)}</span>${i < this.story.last ? '<small>click or press a key to take over</small>' : ''}`;
+    this._showCaption(step.text, stepNumber < this.story.last);
+  }
+
+  /** Is the same word also in another sentence that is shown now? */
+  _hasShownTwin(token) {
+    const trace = this.trace;
+    const ownSentence = trace.tokens[token].sentence;
+    for (const twin of trace.twins(token)) {
+      if (trace.tokens[twin].sentence !== ownSentence && this.scene.shown(twin)) return true;
+    }
+    return false;
+  }
+
+  /** Write a caption of the story. Every caption but the last also says how to take over. */
+  _showCaption(text, moreToCome) {
+    let html = `<span>${escapeHtml(text)}</span>`;
+    if (moreToCome) html += '<small>click or press a key to take over</small>';
+    this.caption.innerHTML = html;
     this.caption.hidden = false;
   }
 
   /** One frame of the ride: hold the caption, then glide to the next step's floor. */
   _storyFrame(dt) {
-    const s = this.story, steps = this.trace.story;
-    if (s.done || this.app.rig.travel) return;
-    s.t += dt;
-    if (s.t < s.hold) return;
-    if (s.i >= s.last) { s.done = true; return; }              // the last caption stays until the viewer does something
-    const a = steps[s.i].layer, b = steps[s.i + 1].layer;
-    const glide = a === b ? 0 : Math.min(GLIDE_MAX, Math.max(GLIDE_MIN, Math.abs(b - a) * GLIDE_PER_FLOOR));
-    const u = glide ? Math.min(1, (s.t - s.hold) / glide) : 1;
-    this.floorTarget = a + (b - a) * u * u * (3 - 2 * u);      // eased, so the ride starts and stops gently
-    if (u >= 1) this._storyStep(s.i + 1);
+    const story = this.story;
+    const steps = this.trace.story;
+    if (story.done || this.app.rig.travel) return;
+    story.t += dt;
+    if (story.t < story.hold) return;
+    if (story.i >= story.last) {                               // the last caption stays until the viewer does something
+      story.done = true;
+      return;
+    }
+    const fromFloor = steps[story.i].layer;
+    const toFloor = steps[story.i + 1].layer;
+    const glide = glideSeconds(fromFloor, toFloor);
+    // how much of the glide is over, from 0 to 1
+    let progress = 1;
+    if (glide > 0) progress = Math.min(1, (story.t - story.hold) / glide);
+    // p * p * (3 - 2p) rises from 0 to 1 like p, but slowly at both ends: the ride starts and stops gently
+    this.floorTarget = fromFloor + (toFloor - fromFloor) * progress * progress * (3 - 2 * progress);
+    if (progress >= 1) this._storyStep(story.i + 1);
   }
 
+  /** End the story: the caption goes, and the floor settles on a whole number. */
   stopStory() {
     if (!this.story) return;
     this.story = null;
@@ -1480,4 +1530,11 @@ function pictureBox(min, max, target, back, right, up, distance, tanHalfLens, as
 function floorStepOf(scrolled) {
   if (scrolled < 0) return 1;
   return -1;
+}
+
+/** Seconds the story takes to glide from one floor to another: longer for more floors, within limits. */
+function glideSeconds(fromFloor, toFloor) {
+  if (fromFloor === toFloor) return 0;
+  const seconds = Math.abs(toFloor - fromFloor) * GLIDE_PER_FLOOR;
+  return Math.min(GLIDE_MAX, Math.max(GLIDE_MIN, seconds));
 }
