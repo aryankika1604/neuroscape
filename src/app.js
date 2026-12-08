@@ -12,6 +12,7 @@ import { Connections } from './scene/connections.js';
 import { Environment } from './scene/environment.js';
 import { Labels } from './scene/labels.js';
 import { Board, NEIGHBOUR_COUNT, percent } from './scene/board.js';
+import { PhotoRow, PHOTO_COUNT } from './scene/photoRow.js';
 import { FusionPath } from './scene/fusionPath.js';
 import { TubeBatch } from './scene/tube.js';
 import { Picker } from './interact/picker.js';
@@ -33,7 +34,8 @@ const UNIFORM_FOLLOW_RATE = 5;               // how quickly dimming, honesty col
 const BOARD_MORPH_SECONDS = 1.4;             // the neighbours take this long to move onto the board
 const BOARD_TRAVEL_SECONDS = 1.6;            // the camera takes this long to fly to the board
 const BOARD_FOV_KICK = 6;                    // degrees the view widens in the middle of that flight
-const BOARD_CAMERA_OFFSET = new THREE.Vector3(0, 46, 62);   // from the middle of the board to the camera: above and in front
+const BOARD_CAMERA_OFFSET = new THREE.Vector3(0, 38, 72);   // from the point the camera looks at to the camera: above and in front
+const BOARD_LOOK_BELOW = 8;                  // the camera looks at a point this far under the middle of the board
 
 // Pointer
 const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
@@ -125,8 +127,9 @@ export class App {
     this.axis = new TubeBatch(1, LENS_AXIS_SEGMENTS, 6);          // lens axis
     this.axis.mesh.visible = false;
     this.board = new Board(u.capacity);
+    this.photoRow = new PhotoRow(u, this.camera, this.canvas);
     this.scene.add(this.env.group, this.board.mesh, this.images.mesh, this.planets.group, this.cloud.mesh,
-      this.links.mesh, this.fusion.group, this.axis.mesh);
+      this.links.mesh, this.fusion.group, this.axis.mesh, this.photoRow.group);
   }
 
   /** Labels, camera control and picking. */
@@ -180,6 +183,7 @@ export class App {
     this.fusion.update(dt, this.time);
     this.env.update(dt, this.time);
     this.board.update(dt);
+    this.photoRow.update(dt, this.images.atlas);
     if (this.lab?.active) this.lab.update(dt, this.time);
     if (this.axis.mesh.visible) this.axis.material.uniforms.uTime.value = this.time;
     this.labels.update();
@@ -246,14 +250,22 @@ export class App {
         this.lab.hover(this.lab.pick(clientX, clientY));
         return;
       }
-      this.hover(this.picker.pick(clientX, clientY));
+      // a photo of the row shows its credit; otherwise the word under the pointer is highlighted
+      const photoTile = this.photoRow.tileAt(clientX, clientY);
+      this.photoRow.setHovered(photoTile);
+      if (photoTile >= 0) this.hover(-1);
+      else this.hover(this.picker.pick(clientX, clientY));
     });
   }
 
   /** The pointer left the picture: nothing is hovered any more. */
   _onPointerLeave() {
-    if (state.mode === 'llm') this.lab.hover(this.lab.kind === 'tower' ? null : -1);
-    else this.hover(-1);
+    if (state.mode === 'llm') {
+      this.lab.hover(this.lab.kind === 'tower' ? null : -1);
+      return;
+    }
+    this.hover(-1);
+    this.photoRow.setHovered(-1);
   }
 
   /** A release without much movement is a click: the word under it becomes the middle of the board. */
@@ -314,7 +326,9 @@ export class App {
     if (isImageKind(this.u.kind[index])) return;          // only a word can be the middle
     this._leaveLab();
     state.selected = index;
-    state.neighbours = this.u.nearestWords(this.u.space.vec(index), NEIGHBOUR_COUNT, index);
+    const vector = this.u.space.vec(index);
+    state.neighbours = this.u.nearestWords(vector, NEIGHBOUR_COUNT, index);
+    state.photos = this.u.nearestPhotos(vector, PHOTO_COUNT);
     this.searchHits = [];
     this._showBoard();
     if (!silent) bus.emit('select', index);
@@ -326,6 +340,7 @@ export class App {
     if (state.selected >= 0) this._hideBoard();
     state.selected = -1;
     state.neighbours = [];
+    state.photos = [];
     this.searchHits = [];
     this._refreshStates();
     bus.emit('select', -1);
@@ -337,10 +352,14 @@ export class App {
     const layout = this.board.layoutFor(u.layouts[state.layout], state.selected, state.neighbours);
     u.morphTo(layout, BOARD_MORPH_SECONDS);
     this.board.show();
-    this.labels.set('board', this.board.ringLabels());
+    this.photoRow.show(state.photos, this.board.centre);
+    this.labels.set('board', [...this.board.ringLabels(), ...this.photoRow.labels()]);
     this._refreshStates();
-    // the camera always ends at the same place relative to the board, so every board looks the same size
+    // The camera always ends at the same place relative to the board, so every board looks the
+    // same size. It looks at a point straight under the middle: that lifts the board in the
+    // picture and leaves room for the photos, and turning around that point keeps the board in place.
     const target = this.board.centre.clone();
+    target.y -= BOARD_LOOK_BELOW;
     const position = target.clone().add(BOARD_CAMERA_OFFSET);
     this.rig.travelToPose(position, target, BOARD_TRAVEL_SECONDS, BOARD_FOV_KICK);
   }
@@ -349,6 +368,7 @@ export class App {
   _hideBoard() {
     this.u.morphTo(this.u.layouts[state.layout], BOARD_MORPH_SECONDS);
     this.board.hide();
+    this.photoRow.hide();
     this.labels.set('board', []);
   }
 

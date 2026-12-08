@@ -9,6 +9,9 @@
 // The walk: a click on one of the 8 words makes it the new middle. A trail shows the last
 // five words; a click on one of them goes back.
 //
+// The photos: under the board, up to three stored photos that match the word (similarity of
+// 0.2 or more), drawn as textured tiles in the 3D scene. No row when no photo passes.
+//
 //   1. python3 tools/serve.py            (or: cd pipeline && uv run python llm_server.py)
 //   2. cd tools/tests && npm install && node e2e_words.mjs
 // Set BASE to test another address and CHROME to use another browser binary.
@@ -141,6 +144,7 @@ function lookAtBoard() {
   }
   report.ringDistances = [];
   for (const label of app.labels.groups.board) {
+    if (label.cls !== 'ring') continue;
     const dx = label.pos[0] - app.board.centre.x;
     const dz = label.pos[2] - app.board.centre.z;
     report.ringDistances.push({ text: label.text, distance: Math.hypot(dx, dz) });
@@ -220,6 +224,84 @@ function readTrail() {
     words.push(button.textContent + (button.classList.contains('active') ? '*' : ''));
   }
   return { shown: !box.hidden, words: words.join(' > ') };
+}
+
+/**
+ * Runs inside the page. Reports the row of photos under the board, and works out again from
+ * the stored vectors which photos should be there (the 3 most similar ones at or above the cut-off).
+ */
+function lookAtPhotos(photoCutOff) {
+  const app = window.neuroscape;
+  const universe = app.u;
+  const centre = app.state.selected;
+  const report = { centre: universe.labels[centre], tiles: [], heading: null, credit: null };
+
+  // where a 3D point (given as [x, y, z]) is on the page, in CSS pixels
+  function screenPlace(xyz) {
+    const point = app.board.centre.clone().fromArray(xyz).project(app.camera);
+    return { x: (point.x * 0.5 + 0.5) * window.innerWidth, y: (-point.y * 0.5 + 0.5) * window.innerHeight };
+  }
+
+  // the tiles that are drawn
+  for (let n = 0; n < app.photoRow.tiles.length; n++) {
+    const tile = app.photoRow.tiles[n];
+    if (!tile.visible || !app.photoRow.group.visible) continue;
+    const item = app.photoRow.photos[n];
+    const shownRectangle = tile.material.uniforms.uTile.value.toArray();
+    const storedRectangle = Array.from(universe.tile.subarray(item * 4, item * 4 + 4));
+    report.tiles.push({
+      item,
+      isMeshInScene: tile.isMesh === true && tile.parent === app.photoRow.group && app.photoRow.group.parent === app.scene,
+      showsItsOwnPicture: shownRectangle.join() === storedRectangle.join(),
+      usesTheAtlas: tile.material.uniforms.uAtlas.value === app.images.atlas && app.images.atlas.image.width > 1,
+      opacity: tile.material.uniforms.uOpacity.value,
+      place: screenPlace(tile.position.toArray()),
+    });
+  }
+
+  // the labels the row uses
+  for (const element of document.querySelectorAll('#labels div.photos-head')) {
+    if (element.style.display !== 'none') report.heading = element.textContent;
+  }
+  for (const element of document.querySelectorAll('#labels div.credit')) {
+    if (element.style.display !== 'none') report.credit = element.textContent;
+  }
+  report.htmlImages = document.querySelectorAll('#words img, #panel img, #labels img').length;
+
+  // the lowest point of the board on screen: the lowest of its ring labels and its words
+  report.boardBottom = 0;
+  for (const label of app.labels.groups.board) {
+    if (label.cls === 'ring') report.boardBottom = Math.max(report.boardBottom, screenPlace(label.pos).y);
+  }
+  for (const neighbour of app.state.neighbours) {
+    report.boardBottom = Math.max(report.boardBottom, screenPlace(universe.position(neighbour.i).toArray()).y);
+  }
+
+  // worked out again: the photos sorted by similarity, kept if they reach the cut-off, at most three
+  const similarities = universe.space.sims(universe.space.vec(centre));
+  const photos = [];
+  for (let item = universe.nText; item < universe.nText + universe.meta.nImage; item++) {
+    if (similarities[item] >= photoCutOff) photos.push(item);
+  }
+  photos.sort((first, second) => similarities[second] - similarities[first]);
+  report.fresh = photos.slice(0, 3);
+  report.photosAtHome = true;
+  const home = universe.layouts.umap;
+  for (const item of report.fresh) {
+    if (universe.cur[item * 3] !== home[item * 3] || universe.stateArr[item] !== 0) report.photosAtHome = false;
+  }
+  return report;
+}
+
+/** True if the row in `report` shows exactly the photos that should be there, each with its own picture. */
+function photosAreTrue(report) {
+  if (report.tiles.length !== report.fresh.length) return false;
+  for (let n = 0; n < report.tiles.length; n++) {
+    const tile = report.tiles[n];
+    if (tile.item !== report.fresh[n]) return false;
+    if (!tile.isMeshInScene || !tile.showsItsOwnPicture || !tile.usesTheAtlas || tile.opacity < 0.9) return false;
+  }
+  return true;
 }
 
 /** True if the board in `report` shows exactly the 8 most similar words, each at its true distance. */
@@ -377,6 +459,43 @@ const wentBack = await page.evaluate(lookAtBoard);
 const trailAfterBack = await page.evaluate(readTrail);
 check('a click on a word of the trail goes back to it, and the trail ends there',
   wentBack.centre === 'ocean' && boardIsTrue(wentBack) && trailAfterBack.words === 'puppy > ocean*', { centre: wentBack.centre, trail: trailAfterBack });
+
+// ------------------------------------------------------------ the photos
+await open('?select=dog');
+await sleep(BOARD_SETTLE_MS + 800);
+const dogPhotos = await page.evaluate(lookAtPhotos, PHOTO_CUT_OFF);
+let rowIsBelowBoard = dogPhotos.tiles.length > 0;
+for (const tile of dogPhotos.tiles) {
+  if (tile.place.y <= dogPhotos.boardBottom) rowIsBelowBoard = false;
+}
+check('under the board: the 3 most similar stored photos, as textured tiles in the 3D scene, each showing its own picture from the atlas',
+  dogPhotos.tiles.length === 3 && photosAreTrue(dogPhotos) && dogPhotos.htmlImages === 0, dogPhotos);
+check('the row has the heading "Photos the AI matches", shows no number, and sits below the board; the photos themselves stay off the board',
+  dogPhotos.heading === 'Photos the AI matches' && rowIsBelowBoard && dogPhotos.photosAtHome && dogPhotos.credit === null, dogPhotos);
+
+// the credit appears while the pointer is over a photo
+const credits = await page.evaluate(async () => (await fetch('data/credits.json')).json());
+const firstPhoto = dogPhotos.tiles[0];
+const wantedCredit = credits[firstPhoto.item - (await page.evaluate(() => window.neuroscape.u.nText))];
+await page.mouse.move(firstPhoto.place.x, firstPhoto.place.y);
+await sleep(400);
+const hoveredPhoto = await page.evaluate(lookAtPhotos, PHOTO_CUT_OFF);
+await page.mouse.move(200, 600);
+await sleep(400);
+const leftPhoto = await page.evaluate(lookAtPhotos, PHOTO_CUT_OFF);
+check('pointing at a photo shows its credit (title, maker, licence, source) from credits.json; moving away hides it',
+  hoveredPhoto.credit !== null && hoveredPhoto.credit.includes(wantedCredit.title) && hoveredPhoto.credit.includes(wantedCredit.creator)
+  && hoveredPhoto.credit.includes('CC0') && leftPhoto.credit === null, { shown: hoveredPhoto.credit, wantedCredit, after: leftPhoto.credit });
+
+// a word with two photos above the cut-off, and a word with none
+await page.evaluate(() => window.neuroscape.select(window.neuroscape.u.find('astronaut')));
+await sleep(BOARD_SETTLE_MS);
+const astronautPhotos = await page.evaluate(lookAtPhotos, PHOTO_CUT_OFF);
+check('a word with only two photos above the cut-off shows two', astronautPhotos.fresh.length === 2 && photosAreTrue(astronautPhotos) && astronautPhotos.heading !== null, astronautPhotos);
+await page.evaluate(() => window.neuroscape.select(window.neuroscape.u.find('dragon')));
+await sleep(BOARD_SETTLE_MS);
+const dragonPhotos = await page.evaluate(lookAtPhotos, PHOTO_CUT_OFF);
+check('a word with no photo above the cut-off shows no row and no heading', dragonPhotos.fresh.length === 0 && dragonPhotos.tiles.length === 0 && dragonPhotos.heading === null, dragonPhotos);
 
 // ------------------------------------------------------------ any input hands over to the viewer
 await open('?mode=explore');

@@ -274,3 +274,14 @@ Every number below comes from running the real model; none is made up.
 - Double-click no longer flies anywhere: one click on a word is all there is.
 - The picking is still the hand-written ray test in `src/interact/picker.js`. It only got one more question to ask: "may this item be picked right now?"
 - The test file `e2e_words.mjs` now has 24 checks. It clicks the real star of "puppy" with the mouse, then a dimmed star, then walks through six words and goes back.
+
+## Related words, step 4: the photos
+
+- Under the board there is a row headed "Photos the AI matches". It shows up to three stored photos that the model finds most similar to the chosen word.
+- The 20% cut-off stays: a photo is shown only if its similarity to the word is 0.2 or more. A word with two such photos shows two. A word with none shows no row and no heading ("dragon" is one).
+- No number is written on the photos, and they are not placed on the board. The similarity between a word and a photo is on a lower scale than between two words, so the two cannot share one ruler.
+- The photos are not HTML images. Each one is a flat square in the 3D scene, textured with its own rectangle of the atlas (the one big picture that holds all 612 photos). A small hand-written shader rounds the corners and draws the frame.
+- The row always hangs just below the board as the camera sees it, and the tiles always face the camera. Their place is worked out again every frame: the lowest point of the board is found by perspective, and the row goes under it.
+- Pointing at a photo lights its frame and shows its credit below it: title, maker, licence and source, read from `data/credits.json`.
+- To leave room for the row, the camera now looks at a point a little under the middle of the board.
+- The test file `e2e_words.mjs` now has 29 checks. It works out again which photos should be shown and compares the atlas rectangle of every tile.

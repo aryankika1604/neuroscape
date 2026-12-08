@@ -21,6 +21,7 @@ export const state = {
   layout: 'umap',      // umap | pca
   selected: -1,
   hovered: -1,
+  photos: [],          // [{ i, s }] stored photos that match the selected word (at most three, often fewer)
   neighbours: [],      // [{ i, s }] true 512-d neighbours of the selection
   category: -1,        // legend filter
   honesty: false,

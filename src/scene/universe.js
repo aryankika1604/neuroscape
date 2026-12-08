@@ -310,6 +310,19 @@ export class Universe {
     return this._rank(vec, count, false, skip);
   }
 
+  /**
+   * Up to `count` stored photos most similar to `vec`, best match first, as { i, s }.
+   * Only photos at or above the cut-off (MIN_IMAGE_SIMILARITY) are returned, so the list
+   * can be shorter than `count`, or empty: there is not a photo of everything.
+   */
+  nearestPhotos(vec, count) {
+    const storedCount = this.baseCount;
+    function skip(j) {
+      return j >= storedCount;
+    }
+    return this._rank(vec, count, true, skip);
+  }
+
   neighbours(i, options = {}) {
     return this.nearest(this.space.vec(i), { ...options, skip: (j) => j === i });
   }

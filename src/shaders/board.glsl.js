@@ -42,3 +42,45 @@ void main() {
   gl_FragColor = vec4(uColor, alpha);
 }
 `;
+
+// Vertex shader of one photo tile under the board: a flat square that shows one picture of
+// the atlas (the big image that holds every photo). uTile says which part of the atlas:
+// left, bottom, width, height, each from 0 to 1.
+export const photoVertex = /* glsl */ `
+uniform vec4 uTile;
+
+varying vec2 vUv;
+varying vec2 vQuad;
+
+void main() {
+  // the 0.97 and 0.015 keep a thin margin, so the neighbouring pictures do not bleed in at the edges
+  vUv = uTile.xy + (uv * 0.97 + 0.015) * uTile.zw;
+  vQuad = uv * 2.0 - 1.0;                    // -1..1 across the square
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+// Fragment shader of a photo tile: the picture with rounded corners and a thin light frame.
+export const photoFragment = /* glsl */ `
+uniform sampler2D uAtlas;
+uniform float uOpacity;
+uniform float uLit;                          // 1 while the pointer is over this tile
+
+varying vec2 vUv;
+varying vec2 vQuad;
+
+void main() {
+  // Rounded rectangle as a signed distance: negative inside the shape, 0 on its edge, positive outside.
+  float cornerRadius = 0.16;
+  vec2 fromCorner = abs(vQuad) - (1.0 - cornerRadius);
+  float edgeDistance = length(max(fromCorner, 0.0)) + min(max(fromCorner.x, fromCorner.y), 0.0) - cornerRadius;
+  if (edgeDistance > 0.0) discard;
+
+  vec3 texel = texture2D(uAtlas, vUv).rgb;
+  // kept under the glow threshold, so a bright sky in a photo does not bloom into a white blob
+  vec3 photo = min(texel * 0.72, vec3(0.55));
+  float frame = smoothstep(-0.07, -0.04, edgeDistance);        // 1 in a band just inside the edge
+  vec3 frameColour = mix(vec3(0.22, 0.3, 0.36), vec3(0.42, 0.62, 0.6), uLit);
+  gl_FragColor = vec4(mix(photo, frameColour, frame), uOpacity);
+}
+`;
