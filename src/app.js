@@ -28,6 +28,7 @@ const BOARD_CAMERA_OFFSET = new THREE.Vector3(0, 38, 72);   // from the point th
 const BOARD_LOOK_BELOW = 8;                  // the camera looks at a point this far under the middle of the board
 const REGION_NAMES_SHOWN = 5;                // region names written large on the dimmed map behind a board
 const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel'];   // any of these stops the slow turn of the camera
+const HEADING_HEIGHT = 195;                  // pixels at the top of the page taken by the line, the five words and the trail
 
 // A phrase typed by the viewer
 const MAX_PHRASE_LENGTH = 80;                // letters kept of a typed phrase
@@ -88,6 +89,7 @@ export class App {
   /** Labels, camera control and picking. */
   _buildInteraction(labelRoot) {
     this.labels = new Labels(this.u, this.camera, this.view, labelRoot);
+    this.labels.regionNamesBelow = HEADING_HEIGHT;         // no region name behind the heading
     this.rig = new CameraRig(this.camera, this.canvas, () => this.updateScale());
     this.picker = new Picker(this.u, this.camera, this.view, this.canvas);
     // the picker asks the app which items may be hovered and clicked right now
@@ -310,12 +312,16 @@ export class App {
     const itemStates = [];           // [[index, STATE.x]] for the star shader
     const labelled = [];             // label entries, the word in the middle first
     if (state.selected >= 0) {
-      labelled.push({ i: state.selected, text: this._middleLabel(state.selected), cls: 'sel' });
+      // the word in the middle is written centred under its star (the style sheet moves it down),
+      // so a long word does not run into the words on one side
+      labelled.push({ i: state.selected, text: this._middleLabel(state.selected), cls: 'sel', center: true });
       itemStates.push([state.selected, STATE.SELECTED]);
       // each neighbour is labelled with its word and how alike it is to the word in the middle
       for (const neighbour of state.neighbours) {
         itemStates.push([neighbour.i, STATE.NEIGHBOUR]);
-        labelled.push({ i: neighbour.i, text: `${this.u.labels[neighbour.i]} ${percent(neighbour.s)}`, cls: 'word' });
+        const text = `${this.u.labels[neighbour.i]} ${percent(neighbour.s)}`;
+        // the label is written on the outer side of the word, away from the middle
+        labelled.push({ i: neighbour.i, text, cls: 'word', awayFrom: state.selected });
       }
     }
     this.u.setStates(itemStates);

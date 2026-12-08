@@ -38,6 +38,8 @@ const AFTER_CHOICE_MS = 3500;     // a moment well after the two seconds
 const BOARD_RADIUS = 30;          // world units from the middle of the board to its rim (the app's own number)
 const BOARD_SETTLE_MS = 2200;     // the neighbours take 1.4 s to move onto the board
 const NEAR_ENOUGH = 0.01;         // world units: two distances this close count as equal
+const WORDS_WITH_LONG_LABELS = ['algebra', 'art museum', 'machine learning', 'piano', 'bicycle', 'dog', 'ocean', 'coffee'];   // boards looked at for labels that cover each other
+const LABEL_PADDING = 9;          // pixels of empty space at each end of a word label (the app's own number, from the CSS)
 const TYPED_PHRASE = 'a sleepy dragon guarding a library';
 const TYPED_NOTE = 'computed in your browser';       // written beside a typed phrase (the app's own words)
 const MODEL_WAIT_MS = 180000;     // the model is downloaded the first time a phrase is typed
@@ -350,6 +352,40 @@ function lookAtPhotos(photoCutOff) {
   return report;
 }
 
+/**
+ * Runs inside the page. Looks for labels that cannot be read: two labels of the board
+ * (the word in the middle and its 8 words) whose text covers each other, and region
+ * names that sit behind the heading of the page. `padding` is the empty space at each
+ * end of the label of one of the 8 words, which may overlap without harm.
+ */
+function lookAtLabels(padding) {
+  const boxes = [];
+  for (const element of document.querySelectorAll('#labels div.sel, #labels div.word')) {
+    if (element.style.display === 'none') continue;
+    const box = element.getBoundingClientRect();
+    let emptyEnds = 0;
+    if (element.classList.contains('word')) emptyEnds = padding;
+    boxes.push({ text: element.textContent, left: box.left + emptyEnds, right: box.right - emptyEnds, top: box.top, bottom: box.bottom });
+  }
+  const covered = [];
+  for (let first = 0; first < boxes.length; first++) {
+    for (let second = first + 1; second < boxes.length; second++) {
+      const a = boxes[first];
+      const b = boxes[second];
+      const apartSideways = a.right <= b.left || b.right <= a.left;
+      const apartUpDown = a.bottom <= b.top || b.bottom <= a.top;
+      if (!apartSideways && !apartUpDown) covered.push(`${a.text} / ${b.text}`);
+    }
+  }
+  const headingBottom = document.getElementById('words-chips').getBoundingClientRect().bottom;
+  const behindHeading = [];
+  for (const element of document.querySelectorAll('#labels div.cluster')) {
+    if (element.style.display === 'none') continue;
+    if (element.getBoundingClientRect().top < headingBottom) behindHeading.push(element.textContent);
+  }
+  return { labelCount: boxes.length, covered, behindHeading };
+}
+
 /** True if the row in `report` shows exactly the photos that should be there, each with its own picture. */
 function photosAreTrue(report) {
   if (report.tiles.length !== report.fresh.length) return false;
@@ -600,6 +636,16 @@ await page.evaluate(() => window.neuroscape.select(window.neuroscape.u.find('dra
 await sleep(BOARD_SETTLE_MS);
 const dragonPhotos = await page.evaluate(lookAtPhotos, PHOTO_CUT_OFF);
 check('a word with no photo above the cut-off shows no row and no heading', dragonPhotos.fresh.length === 0 && dragonPhotos.tiles.length === 0 && dragonPhotos.heading === null, dragonPhotos);
+
+// ------------------------------------------------------------ labels that can be read
+const unreadable = [];
+for (const word of WORDS_WITH_LONG_LABELS) {
+  await page.evaluate((chosenWord) => window.neuroscape.select(window.neuroscape.u.find(chosenWord)), word);
+  await sleep(BOARD_SETTLE_MS);
+  const labels = await page.evaluate(lookAtLabels, LABEL_PADDING);
+  if (labels.labelCount !== 9 || labels.covered.length > 0 || labels.behindHeading.length > 0) unreadable.push({ word, labels });
+}
+check('on eight boards no two labels of the board cover each other, and no region name sits behind the heading', unreadable.length === 0, unreadable);
 
 // ------------------------------------------------------------ any input hands over to the viewer
 await open('?mode=explore');

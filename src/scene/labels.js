@@ -7,6 +7,8 @@
 // An entry is { i } (a universe item) or { pos: [x, y, z], text }, with optional:
 //   cls      CSS class            color    text colour
 //   center   centre the text on the point instead of starting beside it
+//   awayFrom an item: the text is written on the side of its point that faces away from
+//            that item on screen (to the left if the point is left of the item)
 //   size     text height in WORLD units: the label then grows and shrinks with distance
 //            like an object in the scene (clamped to minPx..maxPx on screen)
 //   opacity  0..1                 hide     skip this entry
@@ -44,6 +46,7 @@ const SMALLEST_DEPTH = 1e-3;
 // Shared temporaries, reused every frame.
 const point = new THREE.Vector3();
 const forward = new THREE.Vector3();
+const otherPoint = new THREE.Vector3();
 const spot = { x: 0, y: 0, distance: 0, depth: 0 };      // where the current label goes on screen
 
 export class Labels {
@@ -64,6 +67,7 @@ export class Labels {
     this.groups = { sel: [], board: [], hover: [], near: [], tags: [] };   // entries: { i | pos, text?, cls, color? }
     this.showClusters = true;
     this.regions = null;          // null: every region gets its name. A list of category numbers: only those, written large.
+    this.regionNamesBelow = 0;    // region names higher on the page than this (CSS pixels from the top) are left out
     this.showNear = true;
     this.frame = 0;
   }
@@ -139,6 +143,7 @@ export class Labels {
       const onScreen = this._project(entry);
       if (!onScreen) continue;
       if (entry.cluster) {
+        if (spot.y < this.regionNamesBelow) continue;      // it would sit behind the heading of the page
         spot.y = clearOfOtherClusters(spot.x, spot.y, placedClusters);
         placedClusters.push({ x: spot.x, y: spot.y });
       }
@@ -177,6 +182,12 @@ export class Labels {
     return true;
   }
 
+  /** Where item `index` is on screen, left to right, in CSS pixels. */
+  _screenX(index) {
+    otherPoint.fromArray(this.u.cur, index * 3).project(this.camera);
+    return (otherPoint.x * 0.5 + 0.5) * this.view.width;
+  }
+
   /** Make one pooled element show one entry at `spot`. */
   _show(slot, entry) {
     const style = slot.el.style;
@@ -204,6 +215,8 @@ export class Labels {
       style.color = entry.color ?? '';
       let transform = position;
       if (entry.center) transform += ' translate(-50%, -50%)';
+      // a label that must point away from an item to its right ends at its point instead of starting there
+      else if (entry.awayFrom !== undefined && spot.x < this._screenX(entry.awayFrom)) transform += ' translate(-100%, 0)';
       if (entry.size) transform += ` scale(${this._scaleFor(entry).toFixed(3)})`;
       style.transform = transform;
     }
