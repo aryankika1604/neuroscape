@@ -21,6 +21,10 @@ SAMPLE_SIZE = 50               # items used for the nearest-neighbour spot check
 SAMPLE_SEED = 0
 ALLOWED_LICENCES = ("cc0", "pdm")
 BOARD_WORDS = 8                # the "Related words" board shows this many words around the chosen one
+PHOTO_CUT_OFF = 0.2            # a photo is shown under the board only if it is at least this similar to the word
+PHOTOS_SHOWN = 3               # the row under the board shows at most this many photos
+START_WORDS = ("dog", "ocean", "coffee", "piano", "bicycle")   # the five words offered when the tab opens
+START_WORD_PHOTOS = 2          # each of them must have at least this many photos above the cut-off
 
 # Messages of the checks that failed. Filled by check(), read at the end of main().
 errors: list[str] = []
@@ -136,6 +140,35 @@ def check_related_words(embeddings, text_count, per_item):
     check(bool((np.diff(shown, axis=1) <= 0).all()), "on every board the words are in order, most similar first")
 
 
+def check_related_photos(universe, embeddings, text_count):
+    """Check the row of photos under the board, and the five words the tab offers at the start."""
+    words = embeddings[:text_count]
+    photos = embeddings[text_count:]
+    # Maths: dot product of unit vectors = cosine similarity. One row per word, one column per photo.
+    similarity = words @ photos.T
+    passing = (similarity >= PHOTO_CUT_OFF).sum(axis=1)          # photos above the cut-off, for every word
+    with_none = int((passing == 0).sum())
+    with_full_row = int((passing >= PHOTOS_SHOWN).sum())
+    check(with_none + with_full_row <= text_count,
+          f"photo row: {with_full_row} words have a full row of {PHOTOS_SHOWN} photos, "
+          f"{text_count - with_none - with_full_row} have 1 or 2, {with_none} have none")
+
+    # Why photos are not placed on the board: a word's best photo is much less similar than its nearest word.
+    word_to_word = words @ words.T
+    np.fill_diagonal(word_to_word, -1)
+    best_photo = float(np.median(similarity.max(axis=1)))
+    nearest_word = float(np.median(word_to_word.max(axis=1)))
+    check(best_photo < nearest_word,
+          f"words and photos are on different scales (median best photo {best_photo:.2f}, median nearest word {nearest_word:.2f})")
+
+    labels = universe["labels"][:text_count]
+    for word in START_WORDS:
+        is_stored = word in labels
+        photo_count = int(passing[labels.index(word)]) if is_stored else 0
+        check(is_stored and photo_count >= START_WORD_PHOTOS,
+              f"start word '{word}' is a stored word with {photo_count} photos above the cut-off")
+
+
 def check_labels(universe, item_count):
     """Check that every item has a label and a valid category."""
     check(len(universe["labels"]) == item_count and len(universe["cats"]) == item_count,
@@ -200,6 +233,7 @@ def main():
     check_related_words(embeddings, text_count, neighbours_per_item)
     check_labels(universe, item_count)
     if image_count:
+        check_related_photos(universe, embeddings, text_count)
         check_images(universe, image_count)
     print_result(universe)
 

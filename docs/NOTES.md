@@ -320,3 +320,17 @@ Every number below comes from running the real model; none is made up.
 - All of it must be on screen together, with the words at rest, less than 10 seconds after the page starts to load. On this machine it takes about 4.2 seconds.
 - The test works with the plain static server, so it also covers the GitHub Pages version. It is part of `npm test`.
 - Found while running all tests after step 6: the Lab's strip of controls stayed on screen after switching to the Related words tab (the deleted file used to hide it). The Lab now hides its own strip when it closes.
+
+## Related words, step 8: documents and figures
+
+- The README, the "?" page, the report, the code tour and ATTRIBUTION.md now describe the Related words tab as it is: the board, the rings, the photo row, the trail, the dim map behind it, and a typed phrase.
+- The four old pictures of the concept map in `report/figures/` are replaced by four of Related words: the tab as it opens, the board for "dog" with its photos, a walk with its trail, and a word with no photo row.
+- `pipeline/validate.py` has new checks for the photo row (how many words have 3, fewer or no photos above the 20% cut-off), for the reason photos are not on the board (a word's best photo is far less similar than its nearest word: 0.19 against 0.50), and for the five start words (each a stored word with at least two photos).
+- Found while taking the pictures: on some boards two labels sat on each other (for example "linear algebra 62%" and "calculus 58%"), and a region name could sit behind the heading. Fixed in four small ways. The 8 words now go to 8 fixed spots, four on the left and four on the right, with the four most similar words at the left and right where there is the most room. Each label is written on the outer side of its word, and the word in the middle is written centred under its star. Region names that would be behind the heading are left out. The distances did not change: distance is still 30 × (1 − similarity), and the direction still means nothing. A new check in `e2e_words.mjs` (now 42 checks) looks at eight boards for labels that cover each other; it fails on the old layout and passes on the new one. We also looked at 121 boards spread over the whole word list by script: none had two labels on each other.
+- How to show it in one minute:
+- Click the "Related words" tab and wait two seconds. The page picks "dog". Eight words glide from the map onto the board.
+- Point at "puppy 69%" close to the middle and "horse 33%" further out: distance is the measurement, and the rings are the ruler. The direction means nothing.
+- Click "puppy". It becomes the middle and the trail says dog › puppy. Click "dog" in the trail to go back.
+- Point at a photo under the board: its title, maker and licence appear. Say why photos have no number: words and photos are not on the same scale.
+- Type "a sleepy dragon" in the search box and press Enter. The model runs in the browser; the label says "computed in your browser".
+- Still to be written by the team, not by the tool: who did what, and how AI tools were used (README, report, ATTRIBUTION.md), plus the names and the link to the live page. The report has not been compiled here (no LaTeX on this machine): compile it once and look at the new figure.

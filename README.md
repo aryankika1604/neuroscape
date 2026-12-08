@@ -10,7 +10,7 @@
 NeuroScape has two parts.
 
 1. **LLM Lab (the tower).** A small language model reads a sentence. The model has 28 layers, so we draw it as a tower with 29 floors. Floor 0 is the sentence as typed. The top floor is the model's answer. You ride up the tower and see what the model does to each word on each floor.
-2. **Concept map.** 2,226 words and 612 photos, placed in 3D by an image-and-text model (CLIP). Things the model finds similar sit close together.
+2. **Related words.** Pick a word. The 8 words that an image-and-text model (CLIP) finds most similar are placed around it, and how far each one is from the middle is the measurement. The model knows 2,226 words and 612 photos here.
 
 Every number on screen comes from running the real model. Nothing is made up or tuned to look good.
 
@@ -86,7 +86,7 @@ In the **More** menu:
 - **Compare two sentences** (C): put a second sentence of the example behind the first.
 - **Attention head**: show one of the 16 heads, not their average. The **[ ]** keys step through them.
 - **Remove a head**: see below.
-- Other views: Space view (the Lab's earlier view), Your text, and the concept map's Fusion, Lens and Tour.
+- Other views: Space view (the Lab's earlier view) and Your text.
 
 ### Examples and what they show
 
@@ -129,18 +129,41 @@ We did not pick the recorded ones by hand. The program tried all 448 heads for e
 - How amber a tile is, is relative to the strongest word other than the first on that floor. The printed percentages are exact. Shares under 2% are not shown.
 - The model is small (0.6 billion parameters). A bigger one may behave differently.
 
-## Concept map
+## Related words
 
-The second tab. No new work was done on it for the tower, but it still works.
+The second tab. It shows one idea: pick a word and see what the AI thinks is related.
 
-- **Explore**: click a star to light up its true neighbours. Double-click to fly there.
-- **Search**: type any word or phrase. Press Enter to let the model place a new phrase.
-- **Add image**: drop a picture on the page. It is placed next to the concepts it resembles. It never leaves your browser.
-- **Layers**: the same words after each of CLIP's 12 layers.
-- **Honesty** (H): colours each star by how well the 3D map kept its true neighbours.
-- **More** menu: **Fusion** (blend two concepts and ride the path), **Lens** (sort everything along an axis you choose), **Tour**, and **Space view** (the Lab's earlier view, where words are placed by a 3D projection of their states).
+### What you see
 
-Search and adding things download the CLIP model once (about 127 MB for text, 176 MB more for images). Add `?lite` to the address for smaller, less exact weights.
+When the tab opens it shows one line, "Pick a word. See what the AI thinks is related.", a search box and five words to try: dog, ocean, coffee, piano, bicycle. If you do nothing for 2 seconds, the page picks "dog" for you.
+
+| You see | It means |
+|---|---|
+| A word in the middle | The word you picked. |
+| 8 words around it, each with a percentage | The 8 stored words that the model finds most similar to it. The percentage is the cosine similarity of the two stored vectors (512 numbers each). |
+| How far a word is from the middle | The measurement. Distance = 30 × (1 − similarity), the same scale for every word. A more similar word is closer. |
+| Faint rings with 80%, 60%, 40%, 20%, 0% | The scale. A word on the 40% ring is 40% similar. |
+| The direction a word lies in | Nothing. The 8 words are spread evenly around the middle. Which spot a word gets is chosen only so that the labels do not cover each other. |
+| "Photos the AI matches" | Up to 3 stored photos that match the word (similarity of 20% or more). They are in their own row, not on the board, and have no number: words and photos are not on the same scale. With no such photo, there is no row. |
+| The dim map behind the board | A backdrop: every word and photo placed in 3D by the model, with five region names. It turns slowly until you touch anything. Distances on it are only rough, so nothing on it can be clicked while a word is chosen. |
+
+### Controls
+
+- **Click** one of the 8 words: it becomes the new middle. The trail under the five words shows the last five words; click one to go back.
+- **Search box** (or `/`): type a word and pick it from the list. Or type any phrase and press Enter: the CLIP model then runs in your browser on that phrase, and the phrase becomes the middle. Its label says "computed in your browser". Nothing is sent anywhere and nothing is saved.
+- **Point at a photo** to see its title, maker, licence and source.
+- **Drag** to turn, **scroll** to zoom. **Esc** clears the word. **Reset** (R) also flies back to the whole map.
+- **F**: fly mode. W A S D to move, Q and E for down and up, drag to look, Shift to go faster. F or Esc leaves it.
+
+A typed phrase downloads the CLIP text model once (about 127 MB). Add `?lite` to the address for smaller, less exact weights (64 MB).
+
+### Things to keep in mind
+
+- The 8 words come from the full stored vectors, never from positions on the map.
+- 100% would mean "the same vector". Over all 2,226 boards the numbers run from 16% to 92%. The eighth word of a board is usually about 31% alike.
+- The vocabulary is small (2,226 words that we chose), so "most similar" means "most similar among those".
+- The model's idea of "similar" is not only about meaning. The board for "gravity" holds "relativity" and "physics", but also "bravery" and "creativity", which look like it more than they mean the same. We show what the model gives.
+- For a typed phrase the numbers come from a vector made in your browser, not from a stored one. They are real model outputs, but the data checker cannot check them in advance.
 
 ## Links that open a certain view
 
@@ -149,11 +172,12 @@ Search and adding things download the CLIP model once (about 127 MB for text, 17
 - `?trace=capital&story=1` : play the ride with captions
 - `?trace=repeat&cut=2-5` : floor 2, head 5 removed
 - `?trace=repeat&floor=4&head=11` : one attention head instead of the average
-- `?mode=explore` : the concept map. Also `?select=dog`, `?fusion=doctor,robot&alpha=0.5`, `?lens=nature,technology`, `?q=volcano`, `?layout=pca&honesty=1`, `?tour=1`
+- `?mode=explore` : the Related words tab. `?select=dog` opens it on a stored word. `?q=a sleepy dragon` opens it on any phrase (this downloads the CLIP model). `?fly=1` starts in fly mode.
 - `?view=space&trace=capital&layer=24` : the earlier Space view. Old links with `table=1` or `paths=all` also open it.
-- `?nointro=1` skips the map's opening animation. `?debug=1` shows a frame-rate meter.
+- `?debug=1` shows a frame-rate meter.
+- Old links to views that were removed (`?fusion=`, `?lens=`, `?mode=layers`, `?layout=`, `?honesty=`, `?cat=`, `?tour=`) open the Related words tab like a plain link.
 
-A link that names a view does not start the ride by itself. Only the plain address does.
+A link that names a view does not start the ride by itself. Only the plain address does. In the same way, the Related words tab picks "dog" by itself only when the link does not name a word.
 
 ## How it is built
 
@@ -162,9 +186,9 @@ OFFLINE (Python, run once)                      BROWSER (plain website)
 Qwen3-0.6B-Base, real forward passes            index.html + JavaScript modules, no build step
   -> state of every word on every floor         src/lab/       the tower, its controls, the trace reader
   -> change between floors, attention,          src/shaders/   GLSL written by hand
-     next-word guesses, similarities            src/scene/     tubes, labels, the concept map
+     next-word guesses, similarities            src/scene/     the board, the map behind it, tubes, labels
   -> data/llm/*.nst (6 examples, 13 removals)   src/interact/  picking, camera
-CLIP, 2,226 words and 612 photos                src/ui/        tabs, menus, help
+CLIP, 2,226 words and 612 photos                src/ui/        tabs, search, the five words, help
   -> data/*.f32, *.u16, *.webp                  src/ai/        CLIP running in the browser
 ```
 
@@ -176,6 +200,7 @@ CLIP, 2,226 words and 612 photos                src/ui/        tabs, menus, help
 - `src/lab/tiles.js` draws the word tiles. `src/lab/card.js` is the answer card. `src/lab/meters.js` is the "how alike" meters.
 - `src/lab/towerView.js` handles the camera, input, the ride and the on-screen controls. `src/lab/trace.js` reads the files.
 - The example files are small: all 19 together are 2.5 MB, the largest is 286 kB.
+- `src/scene/board.js` places the 8 words and draws the rings. `src/scene/photoRow.js` is the row of photos. `src/scene/universe.js` holds every word and photo and moves them between the map and the board. `src/ui/words.js` is the line, the five words and the trail.
 - A guide to the code, file by file, is in [`docs/CODE_TOUR.md`](docs/CODE_TOUR.md).
 
 ## Where the computer graphics is
@@ -194,7 +219,20 @@ CLIP, 2,226 words and 612 photos                src/ui/        tabs, menus, help
 | Text and overlays in 3D | Labels, the answer card and the meters are placed by projecting a 3D point to the screen every frame. Labels are sized in world units, so they grow and shrink like objects in the scene. | `src/scene/labels.js`, `src/lab/card.js`, `src/lab/meters.js` |
 | Post-processing | Bloom through `EffectComposer`. | `src/core/renderer.js` |
 
-The concept map adds: a point cloud with hand-written size attenuation, one "morph" mechanism for all layout changes, lit planets, a texture atlas on camera-facing quads, a procedural skybox, pulses that travel along tubes in a shader, and fly mode. See `src/scene/` and `src/shaders/`.
+The Related words tab adds:
+
+| CS460 topic | In Related words | File |
+|---|---|---|
+| 3D transformations | Each of the 8 words is placed on a flat disc around the middle: the radius comes from its similarity, the angle from a fixed list of 8 spots. The photo tiles are placed and turned every frame with the camera's own right and up directions, so they face the camera. | `src/scene/board.js`, `src/scene/photoRow.js` |
+| Camera and projection | Stars are GL points, sized by hand: world size × pixels per unit ÷ depth. The photo row finds the lowest point of the board on screen by projecting it by hand, and hangs just under it. A slow orbit turns the camera around the board. | `src/shaders/point.glsl.js`, `src/scene/photoRow.js`, `src/interact/cameraRig.js` |
+| Texture mapping | All 612 photos are in one atlas texture. Each photo, in the map and in the row, shows its own rectangle of that atlas. | `src/scene/imageCloud.js`, `src/scene/photoRow.js` |
+| Custom shaders (GLSL) | The rings of the board (anti-aliased with screen-space derivatives), the photo tiles (rounded corners from a signed distance), the stars, the photo cloud, a procedural sky, noise nebulae and a shockwave ring. | `src/shaders/board.glsl.js`, `point.glsl.js`, `image.glsl.js`, `env.glsl.js` |
+| Raycasting and picking | A hand-written ray-to-point test finds the star under the mouse. While a board is shown it only accepts the 8 words. The photo tiles are picked by projecting them to the screen. | `src/interact/picker.js`, `src/app.js`, `src/scene/photoRow.js` |
+| Animation and interpolation | One "morph": every item has two positions and the shader blends them, so the 8 words glide from the map onto the board and back. The camera flies there with a quaternion slerp. | `src/scene/universe.js`, `src/interact/cameraRig.js` |
+| Instancing and performance | 2,226 stars are one draw call, 612 photos another (one instanced quad). | `src/scene/conceptCloud.js`, `src/scene/imageCloud.js` |
+| Navigation | Fly mode on the F key: W A S D with a damped speed, written by hand. | `src/interact/cameraRig.js` |
+
+The Lab's earlier Space view (More menu) still shows two more things: spheres lit by hand with the planet shader, and pulses that travel along tubes in a shader (`src/lab/tokenScene.js`, `src/shaders/planet.glsl.js`, `src/shaders/flow.glsl.js`). The tower draws the same tubes without pulses.
 
 ## What we checked
 
@@ -213,12 +251,22 @@ The concept map adds: a point cloud with hand-written size attenuation, one "mor
 - The model has 16 heads of width 128, so 2,048 numbers before they are mapped back to 1,024, with no bias. These sizes are read from the loaded model, not assumed.
 - The attention output is exactly the sum of the 16 heads' parts. Removing a head removes exactly its part and nothing else. Floors below it are identical bit for bit.
 
-Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **208 checks** pass (116 for the tower, 32 for the first look and the links, 6 for the first ten seconds, 28 for the Space view, 26 for the concept map), at 60 frames per second on an Apple M4 Max.
+`pipeline/validate.py` checks the data behind Related words, and stops with an error if any of these is false:
+
+- For every one of the 2,226 words, the 8 most similar words worked out from the stored vectors are the same as in the stored neighbour table (2,226 of 2,226).
+- Every similarity that a board can show fits its scale: the lowest is 0.159 and the highest 0.920. On every board the 8 words are in order, most similar first.
+- The photo row: 549 words have 3 photos above the 20% cut-off, 493 have 1 or 2, and 1,184 have none (those show no row).
+- Words and photos are on different scales: a word's best photo has a median similarity of 0.19, its nearest word 0.50. This is why photos are not put on the board.
+- Each of the five start words is a stored word with at least two photos above the cut-off (dog 4, ocean 14, coffee 5, piano 4, bicycle 6).
+
+Browser tests in `tools/tests/` drive a real Chrome with real mouse, wheel and keyboard events: **231 checks** pass (116 for the tower, 32 for the first look and the links, 6 for the first ten seconds, 28 for the Space view, 42 for Related words, 7 for its first ten seconds), at 60 frames per second on an Apple M4 Max.
 
 - `e2e_ten_seconds.mjs` opens the page and touches nothing. Within 10 seconds the page must show the question, the sentence and the model's final guess. On this machine it takes about 6.6 seconds.
+- `e2e_words_ten_seconds.mjs` does the same for the Related words tab. Within 10 seconds the page must show the line, a word in the middle and 8 labelled words, and a more similar word must never be further from the middle than a less similar one. On this machine it takes about 4.2 seconds.
+- `e2e_words.mjs` works out again, inside the page, which 8 words and which photos should be shown, and compares every distance with 30 × (1 − similarity). It also checks on eight boards that no two labels cover each other, types a phrase (this downloads the CLIP model, so it needs the internet), and opens ten old links to views that were removed.
 - The tower tests also pass against a plain static server with no model running (111 checks; the ones that need the model are replaced by checks that the page says so): `BASE=http://127.0.0.1:8765 node e2e_tower.mjs` after `python3 tools/serve.py --port 8765`.
 
-Earlier measurements for the concept map are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
+Earlier measurements for the CLIP data are in [`pipeline/SPIKE.md`](pipeline/SPIKE.md).
 
 ## Rebuild the data
 
@@ -231,9 +279,9 @@ uv run python check_llm.py      # the checks above (downloads the model, 1.2 GB)
 uv run python build_llm.py      # the six examples and their recorded removals -> ../data/llm
 uv run python llm_server.py     # the site plus the live model, on http://127.0.0.1:8000
 
-uv run python fetch_images.py   # concept map: CC0 photos from Wikimedia Commons (slow)
-uv run python build.py          # concept map: embeddings, layouts, neighbours, atlas -> ../data
-uv run python validate.py       # concept map: checks ../data
+uv run python fetch_images.py   # Related words: CC0 photos from Wikimedia Commons (slow)
+uv run python build.py          # Related words: embeddings, the map, neighbours, atlas -> ../data
+uv run python validate.py       # Related words: checks ../data
 ```
 
 Run the browser tests (start `llm_server.py` first):
@@ -242,14 +290,15 @@ Run the browser tests (start `llm_server.py` first):
 cd tools/tests && npm install && npm test
 ```
 
-Retake a report figure: `node shot.mjs "?trace=capital" ../../report/figures/tower.png 4800`. The four tower figures were taken from `?trace=capital`, `?trace=capital&floor=24`, `?trace=bank&floor=9` and `?trace=capital&cut=1-4&floor=28`.
+Retake a report figure: `node shot.mjs "?trace=capital" ../../report/figures/tower.png 4800`. The four tower figures were taken from `?trace=capital`, `?trace=capital&floor=24`, `?trace=bank&floor=9` and `?trace=capital&cut=1-4&floor=28`. The four Related words figures were taken from `?mode=explore` (before the page picks a word), `?select=dog`, `?select=dog` followed by clicks on "puppy" and "kitten", and `?select=algebra`.
 
 ## Limits
 
 - The tower shows one small model on short sentences (at most 24 word pieces each, at most 4 sentences), and two sentences at a time.
 - Without the local server you can only see what was recorded.
 - Tested in Chrome on a laptop. Phones are not a target.
-- In the concept map, a 3D picture of 512 dimensions is only an approximation. The Honesty view shows where it is wrong.
+- On the Related words tab only the board is a measurement. The map behind it is a 3D picture of 512 dimensions, so its distances are only rough. That is why it is a dim backdrop.
+- Related words knows 2,226 words and 612 photos that we chose. `build.py` still writes a few files that the page no longer reads (a PCA map, per-layer maps, trust scores); `validate.py` still checks them.
 - The report (`report/report.tex`) has not been compiled on this machine.
 
 ## Team and AI use

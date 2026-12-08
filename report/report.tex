@@ -22,7 +22,7 @@ CS460 Computer Graphics, UMass Boston, Fall 2026}
 \maketitle
 
 \begin{abstract}
-NeuroScape is a website that shows what happens inside two pretrained AI models. Its main view, the LLM Lab, draws a small language model (Qwen3-0.6B) reading a sentence as a tower with one floor per layer. Close up, the viewer stands on one floor and sees the sentence as a row of word tiles. Position is structural only; everything measured is carried by other visual channels, each labelled in plain words where it appears: how much a word changed since the floor below (brightness and a small lift of its tile), where the selected word looks (amber tiles with exact percentages), what the model would guess on that floor (a card at the end of the sentence), and how alike the same word is in two sentences (a meter between two rows). On a first visit the page asks one question, plays by itself and reaches the model's answer in about seven seconds. A viewer can also switch one attention head off and see the changed run in front of the original. A second view, the concept map, lays out 2{,}226 concepts and 612 photographs with OpenAI CLIP. The site is static: three.js~\cite{three} and hand-written GLSL do all rendering, and Python is used only to run the models offline. Every number on screen comes from a real forward pass and is checked by a script.
+NeuroScape is a website that shows what happens inside two pretrained AI models. Its main view, the LLM Lab, draws a small language model (Qwen3-0.6B) reading a sentence as a tower with one floor per layer. Close up, the viewer stands on one floor and sees the sentence as a row of word tiles. Position is structural only; everything measured is carried by other visual channels, each labelled in plain words where it appears: how much a word changed since the floor below (brightness and a small lift of its tile), where the selected word looks (amber tiles with exact percentages), what the model would guess on that floor (a card at the end of the sentence), and how alike the same word is in two sentences (a meter between two rows). On a first visit the page asks one question, plays by itself and reaches the model's answer in about seven seconds. A viewer can also switch one attention head off and see the changed run in front of the original. A second view, Related words, takes one word and places the eight words that OpenAI CLIP finds most similar around it, at distances that are a linear function of their cosine similarity. The site is static: three.js~\cite{three} and hand-written GLSL do all rendering, and Python is used only to run the models offline. Every number on screen comes from a real forward pass and is checked by a script.
 \end{abstract}
 
 \section{Motivation}
@@ -61,7 +61,7 @@ All word tiles are one \texttt{InstancedMesh} of boxes, all spheres another, and
 The words on the tiles are a texture. Each distinct word is drawn once into a 2D canvas, which becomes one texture atlas; each tile instance carries the rectangle of its word in the atlas as an attribute, and the vertex shader maps the front face of the box onto that rectangle. One draw call therefore shows any sentence.
 
 \subsection{Camera and projection}
-The camera pose is \emph{fitted}. For a requested view direction we project the eight corners of a bounding box by hand, using the camera's own basis vectors and field of view, and correct the distance and aim until the projected box fills the part of the screen that the controls leave free. Perspective makes the near side of the box larger, so this is done iteratively. Moving between floors translates the camera and its orbit centre by the same amount, which keeps whatever viewing angle the user has chosen. Longer flights interpolate orientation with quaternion slerp. The tower uses a $28^\circ$ field of view (the concept map uses $55^\circ$) so that columns stay nearly parallel. Text labels, the answer card and the meters are placed by projecting a world position to the screen every frame; labels are sized in world units with a pixel clamp, so they scale like objects in the scene but stay readable.
+The camera pose is \emph{fitted}. For a requested view direction we project the eight corners of a bounding box by hand, using the camera's own basis vectors and field of view, and correct the distance and aim until the projected box fills the part of the screen that the controls leave free. Perspective makes the near side of the box larger, so this is done iteratively. Moving between floors translates the camera and its orbit centre by the same amount, which keeps whatever viewing angle the user has chosen. Longer flights interpolate orientation with quaternion slerp. The tower uses a $28^\circ$ field of view (the Related words view uses $55^\circ$) so that columns stay nearly parallel. Text labels, the answer card and the meters are placed by projecting a world position to the screen every frame; labels are sized in world units with a pixel clamp, so they scale like objects in the scene but stay readable.
 
 \subsection{Lighting, materials and shaders}
 All tower materials are hand-written GLSL. The sphere shader uses ambient, Lambert diffuse, Blinn--Phong specular and a Fresnel rim, lit by a head light, on a deliberately dark surface; on top of that it emits light that is linear in the data value, so the emitted light is what the eye compares. The tile shader takes its brightness from the data value in the same way, mixes the tile colour towards amber by the attention strength, and draws the frame of a selected tile. The floor shader draws an anti-aliased grid from screen-space derivatives on the current floor and reduces every other floor to an outline; the outline is kept at least 1.5 pixels wide, again from screen-space derivatives, so that far floors do not break into dashes.
@@ -93,15 +93,21 @@ A browser test opens the page and sends no input at all. Within ten seconds the 
 \caption{Left: two sentences ending in ``bank'' at floor 9, as two rows with the meter ``53\% alike'' between the two tokens. Right: ``The capital of Japan is'' with layer 1 head 4 switched off, on the top floor; the untouched run is the row behind, and the card names the original answer.}
 \end{figure}
 
-\section{The concept map}
-The second view lays out a curated vocabulary in 16 categories and a set of CC0 photographs, embedded with CLIP ViT-B/32~\cite{clip} and laid out in 3D with UMAP~\cite{umap} after removing each modality's mean~\cite{gap}. All items are drawn as one point cloud with a custom shader; each vertex carries two positions and the shader draws their mix, so one uniform animates between any two layouts. Selecting a concept turns its true neighbours into lit spheres joined by generated tubes. Photographs are camera-facing quads textured from an atlas. Two concepts can be blended by spherical interpolation and the camera can ride the path. An ``honesty'' view colours each point by how many of its true neighbours the 3D layout kept. New phrases and images are embedded in the browser by CLIP running in a Web Worker through transformers.js~\cite{tjs}.
+\section{Related words}
+The second view uses a curated vocabulary of 2{,}226 words in 16 categories and 612 CC0 photographs, embedded with CLIP ViT-B/32~\cite{clip} after removing each modality's mean~\cite{gap}. Its first version was a 3D map of all items laid out with UMAP~\cite{umap}, with many tools on top. It had the same weakness as our first LLM Lab: distance on screen did not mean similarity. Only 29\% of an item's true neighbours are still its neighbours in the 3D layout (Section~\ref{sec:eval}). We therefore rebuilt the view around one question, \emph{which words does the model find related to this one?}, and made distance the measurement.
+
+\textbf{The board.} The chosen word sits in the middle. Its eight nearest words are found in the full 512-dimensional space, never from the layout, and are placed on a tilted disc around it. The distance of a word from the middle is $30\,(1-s)$ world units, where $s$ is the cosine similarity of the two stored vectors; the scale is the same for every word. Faint rings mark 80\%, 60\%, 40\%, 20\% and 0\%, and each word carries its label and its similarity as a percentage. The angle carries no information, and the help page says so: the words are spread evenly over eight fixed spots, four on each side, with the four most similar words at the left and right where the tilted disc leaves labels the most room. Each label is written on the outer side of its word, and the chosen word is written under its own point. Clicking one of the eight words makes it the new middle, and a trail of the last five words leads back.
+
+\textbf{Photographs.} Up to three stored photographs whose similarity to the word is at least 0.2 are shown in a separate row under the board, without a number. They are deliberately not placed on the board: text--image similarities lie on a lower scale than text--text similarities (the best photograph of a word has a median similarity of 0.19, the nearest word 0.50), so one ruler cannot serve both. A word with no photograph above the threshold shows no row.
+
+\textbf{Graphics.} All items are one point cloud with a custom shader that attenuates point size by hand. Each vertex carries two positions and the shader draws their mix, so one uniform moves the eight words from the map onto the board and back. The rings are drawn by a hand-written fragment shader on a single quad and anti-aliased with screen-space derivatives. Photographs are camera-facing quads textured from one atlas; the tiles of the photo row are placed every frame from the camera's basis vectors, below the lowest projected point of the board. Picking is the same hand-written ray-to-point test as in the tower, restricted to the eight words while a board is shown. The full map stays behind the board as a dimmed, slowly orbiting backdrop with five region names. A phrase that is not in the vocabulary is embedded in the browser by CLIP running in a Web Worker through transformers.js~\cite{tjs} and becomes the middle of a board, labelled as computed in the browser.
 
 \begin{figure}[h]\centering
-\includegraphics[width=0.49\linewidth]{figures/overview.png}\hfill
-\includegraphics[width=0.49\linewidth]{figures/selection.png}\\[4pt]
-\includegraphics[width=0.49\linewidth]{figures/fusion.png}\hfill
-\includegraphics[width=0.49\linewidth]{figures/honesty.png}
-\caption{The concept map. Top: the whole map, and a selected concept with its neighbours. Bottom: a fusion path between two concepts, and the honesty view under PCA.}
+\includegraphics[width=0.49\linewidth]{figures/words-first.png}\hfill
+\includegraphics[width=0.49\linewidth]{figures/words-board.png}\\[4pt]
+\includegraphics[width=0.49\linewidth]{figures/words-walk.png}\hfill
+\includegraphics[width=0.49\linewidth]{figures/words-no-photos.png}
+\caption{Related words. Top: the tab as it opens, and the board for ``dog'' with its photo row. Bottom: after walking from ``dog'' to ``puppy'' to ``kitten'' (the trail is under the five start words), and ``algebra'', a word with no photograph above the threshold.}
 \end{figure}
 
 \section{Evaluation}\label{sec:eval}
@@ -117,21 +123,25 @@ First token, largest change per floor on floors 4--26 & under 1$^\circ$ \\
 Averaged attention of the last token to the first token, floors 4--28 & 0.46--0.87 \\
 Stored ``how alike'' value vs.\ cosine of two fresh runs, max.\ difference & $1.5 \times 10^{-5}$ \\
 Time from page load to the answer on screen, no interaction & about 6.6 s \\
-Browser checks passing (tower / first look / ten seconds / earlier view / concept map) & 116 / 32 / 6 / 28 / 26 \\
+Browser checks passing, LLM Lab (tower / first look / ten seconds / earlier view) & 116 / 32 / 6 / 28 \\
+Browser checks passing, Related words (all / ten seconds) & 42 / 7 \\
 Tower checks passing on a static server with no model running & 111 \\
 Frame rate with two rows, device pixel ratio 2 (Apple M4 Max) & 60 fps \\
 Recorded example files (19) & 2.5 MB in total \\
 \midrule
-Concept map: 10-NN category purity, CLIP ensemble + centring & 0.61 \\
-Concept map: true neighbours preserved in 3D, UMAP / PCA & 29\% / 7\% \\
-Concept map: browser vs.\ pipeline cosine, half-precision weights & 1.00 \\
+Related words: boards whose 8 words match the stored neighbour table & 2{,}226 of 2{,}226 \\
+Related words: similarities shown on a board, lowest / highest & 0.159 / 0.920 \\
+Related words: time from opening the tab to a settled board, no interaction & 4.2 s \\
+CLIP vocabulary: 10-NN category purity, template ensemble + centring & 0.61 \\
+3D map (backdrop): true neighbours preserved, UMAP / PCA & 29\% / 7\% \\
+Typed phrases: browser vs.\ pipeline cosine, half-precision weights & 1.00 \\
 \bottomrule
 \end{tabular}
 \caption{Measured results. The browser checks drive an installed Chrome with real mouse, wheel and keyboard events.}
 \end{table}
 
 \section{Limitations}
-The tower shows one small model on short sentences. The logit lens reads layers the model was never trained to be read at, so guesses on low floors are rough. Attention weights show where a token looks, not why the model answers as it does, and an average over heads hides what single heads do. Removing a head tests one head at a time; the model can compensate through others. Without the local server only recorded runs can be shown. The site was tested in Chrome only. In the concept map a 3D layout of 512 dimensions is an approximation. This report has not been compiled by its authors yet: \todo{compile and check figures and references}.
+The tower shows one small model on short sentences. The logit lens reads layers the model was never trained to be read at, so guesses on low floors are rough. Attention weights show where a token looks, not why the model answers as it does, and an average over heads hides what single heads do. Removing a head tests one head at a time; the model can compensate through others. Without the local server only recorded runs can be shown. The site was tested in Chrome only. Related words works on a vocabulary of 2{,}226 words that we chose, so ``most similar'' means most similar among those; CLIP's similarity is not only about meaning (the board for ``gravity'' holds ``relativity'' and ``physics'' but also ``bravery'' and ``creativity''), and we show it as it is; the 3D map behind the board is an approximation and is shown only as a backdrop; and the numbers of a typed phrase are computed in the browser, so they cannot be checked in advance by the data checker. This report has not been compiled by its authors yet: \todo{compile and check figures and references}.
 
 \section{Team contributions}
 \todo{To be written by the team: who did what. Be specific.}
@@ -140,7 +150,7 @@ The tower shows one small model on short sentences. The logit lens reads layers 
 \todo{To be written by the team. This is an academic statement and must describe exactly how AI tools were used and what each team member did.}
 
 \section{Attribution}
-Models: Qwen3-0.6B-Base (Apache-2.0), run with PyTorch and Hugging Face Transformers; OpenAI CLIP ViT-B/32 (MIT), run in the browser through transformers.js (Apache-2.0). Rendering uses three.js (MIT). All photographs are CC0 works from Wikimedia Commons with per-image credits in the repository. The complete list is in \texttt{ATTRIBUTION.md}.
+Models: Qwen3-0.6B-Base (Apache-2.0), run with PyTorch and Hugging Face Transformers; OpenAI CLIP ViT-B/32 (MIT), run offline with the same libraries and, for a phrase the viewer types, in the browser through transformers.js (Apache-2.0). Rendering uses three.js (MIT). All photographs are CC0 works from Wikimedia Commons with per-image credits in the repository. The complete list is in \texttt{ATTRIBUTION.md}.
 
 \begin{thebibliography}{9}
 \bibitem{lens} nostalgebraist. Interpreting GPT: the logit lens. LessWrong, 2020.

@@ -3,7 +3,7 @@
 A short guide to the code, file by file: what each file does, in what order things happen, and what to know before reading it.
 Read it next to the code. Each part below covers one group of files.
 
-## Pipeline: building the concept map data
+## Pipeline: building the Related words data
 
 These four Python files run on our own computer, not in the browser. They turn lists of words and a set of photos into the files in `data/` that the web page loads. The usual order is `fetch_images.py` (once), then `build.py`, then `validate.py`. All three use `common.py`.
 
@@ -38,7 +38,8 @@ Two ideas to know first:
 - Step 2: for every item, find its 16 most similar items using the full 512 numbers. These are the "true neighbours".
 - Step 3: make two 3D layouts. PCA keeps the three directions in which the concepts differ most. UMAP tries to keep similar concepts close together. Both are fitted on the words only; the photos are placed into them afterwards.
 - For each layout a "trust" score is computed per point: how many of its true neighbours are still its neighbours in 3D.
-- Step 4: make one more layout for each layer inside the text model, going from the last layer down to the first. Each layer's layout starts from the one above it, so the points move smoothly when the slider in the app is dragged.
+- Step 4: make one more layout for each layer inside the text model, going from the last layer down to the first. Each layer's layout starts from the one above it.
+- The web page now reads only the vectors, the UMAP layout, the atlas and the credits. The PCA layout, the per-layer layouts, the neighbour table and the trust scores were used by views that have been removed from the page. `build.py` still writes them and `validate.py` still checks them; the neighbour table is also what the board is checked against.
 - Step 5: write everything: the number arrays, one big picture with all photos as small tiles (the atlas), a larger preview of every photo, the credits, and `universe.json` with the labels and settings. It also writes `tools/parity_fixture.json`, a few known vectors used to check that the browser computes the same numbers.
 - Idea to know first: 512 numbers cannot be drawn, so they are squeezed into 3. Something is always lost when doing that, which is why we store the true neighbours and the trust scores next to the layouts.
 - Second idea: every layout is shifted and scaled to the same size (nine in ten points within 100 units of the middle) and turned to face the same way as the others (`rotation_to_match`). This is what makes switching between layouts a small move and not a jump.
@@ -50,6 +51,8 @@ Two ideas to know first:
 - `main()` reads the counts from `universe.json` (how many items, how many numbers per vector, how many layers) and then calls one function per group of checks.
 - It checks that each file has the right size, that no number is missing or infinite, that vectors have length 1, that layouts have the expected size, and that every photo has a tile, a preview and a credit with a free licence.
 - It also picks 50 items at random, finds the most similar item for each from scratch, and compares that with what is stored.
+- `check_related_words` checks the board: for every one of the 2,226 words it works out the 8 most similar words again and compares them with the stored neighbour table, checks that every similarity fits the board's scale (between 0 and 1), and that the 8 are in order.
+- `check_related_photos` checks the photo row: how many words have 3, fewer or no photos above the 20% cut-off, that a word's best photo is much less similar than its nearest word (the reason photos are not put on the board), and that each of the five start words is a stored word with at least two photos.
 - Each check prints `ok` or `FAIL`. If anything failed, the script ends with an error, so a broken build is noticed.
 - Idea to know first: the binary files are just long rows of numbers with no header. `universe.json` is the only place that says how to read them, so the two must always agree.
 
@@ -237,41 +240,40 @@ Three ideas to know first:
 - Idea to know first: `fwidth(x)` tells how much a value changes from one pixel to the next. Dividing a distance by it gives the distance in pixels, and blending an edge over about one pixel is what makes grid lines and ring edges smooth instead of jagged at any zoom (anti-aliasing).
 - Second idea: `uCut` is a height and a range. Pixels further than that range from that height are simply not drawn. This is how, close up, only the floors near the viewer stay visible. Nothing that shows data is ever dimmed with distance, because here brightness is data.
 
-## The app shell and the concept map
+## The app shell and the Related words tab
 
-These files run in the browser. They load the data that the pipeline made, draw the concept map (every word a star, every photo a small picture), and connect the buttons, the search field and the side panel to it. The LLM Lab (in `src/lab/`) is a second view inside the same app and is covered in its own part.
+These files run in the browser. They load the data that the pipeline made, draw the Related words tab (a board with one word in the middle and its 8 most similar words around it, in front of a dim map of every word and photo), and connect the search box and the buttons to it. The LLM Lab (in `src/lab/`) is a second view inside the same app and is covered in its own part.
 
 Three ideas to know first:
 
-- **One object owns everything.** `main.js` makes one `App` (in `app.js`). It owns the renderer, the camera and both views (the concept map and the lab). The user-interface files never touch the 3D scene themselves: they call methods of the app (`app.select`, `app.setMode`, ...) and listen for its events (`bus.on('select', ...)`).
-- **Every point has two positions, and the shader draws a mix of them.** The graphics card holds position `a` and position `b` for every item, and one number `mix` from 0 to 1. To move everything to a new layout, the code writes the new layout into `b` and lets `mix` run from 0 to 1. This is how every layout change animates, and it costs almost nothing per frame.
-- **Similarity is always measured in all 512 numbers.** Neighbours, search results and fusion results come from the full vectors (a dot product of two vectors of length 1 is their cosine similarity). The 3D picture is only an approximation of that, which is why the app can also show how far each star can be trusted (the "honesty" view).
+- **One object owns everything.** `main.js` makes one `App` (in `app.js`). It owns the renderer, the camera and both views (Related words and the lab). The user-interface files never touch the 3D scene themselves: they call methods of the app (`app.select`, `app.setMode`, ...) and listen for its events (`bus.on('select', ...)`).
+- **Every point has two positions, and the shader draws a mix of them.** The graphics card holds position `a` and position `b` for every item, and one number `mix` from 0 to 1. To move the 8 words onto the board, the code writes the board positions into `b` and lets `mix` run from 0 to 1. Going back to the map works the same way.
+- **Similarity is always measured in all 512 numbers.** The 8 words and the photos come from the full vectors (a dot product of two vectors of length 1 is their cosine similarity). The 3D map is only a rough picture of that, which is why it is a backdrop and the board is the measurement.
 
 ### `src/main.js`: starting the app
 
-- `main()` reads as a list of steps: load the data (moving the loading bar), make the app, the tour and the lab, connect the user interface, decide whether the link opens the concept map or the lab, start the frame loop, remove the loading screen, then apply the link.
-- `linkOpensMap` decides which view opens. The app opens on the LLM Lab; a link that names something on the map (`?select=`, `?fusion=`, `?mode=explore`, ...) opens the map.
-- `applyDeepLink` puts the app into the state the address asks for. It is split in two: `applySelectionLink` (layout, honesty, category, selection, fusion) and `applyModeLink` (mode, the lab's own parameters, layer, lens, search, fly, tour). The order of the steps matters and is the same as it always was.
-- `openLab` handles the parameters of the lab (`?trace=`, `?floor=`, `?token=`, `?cut=`, ...). It first waits until the lab has loaded its first example.
-- When the map plays its opening animation, the link is applied after it (4.3 seconds later), so the two do not fight over the camera.
+- `main()` reads as a list of steps: load the data (moving the loading bar), make the app and the lab, connect the user interface, decide which tab the link opens, start the frame loop, remove the loading screen, then apply the link.
+- `linkOpensMap` decides which tab opens. The app opens on the LLM Lab; a link that names something on the Related words tab (`?select=`, `?q=`, `?mode=explore`, ...) opens that tab. So does an old link to a view that was removed (`?fusion=`, `?lens=`, `?honesty=`, ...).
+- `namesAWord` says whether the link itself chooses what to show. If it does not, the first look starts (the page picks "dog" after two seconds).
+- `applyDeepLink` puts the app into the state the address asks for: `applyWordsLink` for the Related words tab (`?select=`, `?q=`, `?fly=`), `openLab` for the lab (`?trace=`, `?floor=`, `?token=`, `?cut=`, ...). `openLab` first waits until the lab has loaded its first example.
 
 ### `src/app.js`: the app
 
 - The class `App` builds the scene (`_buildScene`), the labels, camera control and picking (`_buildInteraction`), and then runs the frame loop (`_loop`). Its constants are at the top of the file.
-- `_loop` runs once per frame: move animations forward, update the camera, copy the shared numbers (`uMix`, `uTime`, `uScale`, ...) into the shaders, update every scene object, draw, and send the `frame` event.
-- `this.shared` holds the uniforms that all materials of the map use. Three of them (dimming, honesty colours, image fading) do not jump: each frame they move a part of the way towards their target in `this.targets`.
-- Pointer handling is in `_onPointerDown`, `_onPointerMove`, `_onPointerUp`: a press that moves less than 5 pixels is a click, two clicks within 380 ms at the same place are a double click (travel there). Hover picking runs at most once per frame.
-- `select(index)` is the centre of the map: it asks the universe for the true neighbours, tells the planets and the arcs, and `_refreshStates` writes "selected / neighbour / search hit" for every item and sets the labels.
-- `setMode` switches between `'llm'`, `'explore'`, `'fusion'`, `'layers'` and `'lens'`. It first undoes what the old mode set up (`_leaveMode`), then sets up the new one (`_enterMode`).
-- `applyLens(from, to)` is the Semantic Lens. The axis is the direction from one idea to the other (vector `to` minus vector `from`, scaled to length 1). The dot product of each item with the axis says how far along it lies. `_buildLensLayout` turns those into z-scores (subtract the mean, divide by the standard deviation) and uses them as the x coordinate.
-- `semanticSearch`, `addConcept` and `addImage` use the CLIP model in the browser (`src/ai/`). Added items are saved in `localStorage` (`_persist`, `_restoreUserItems`); the vectors are stored as base64 text (`encodeVec`, `decodeVec`).
+- `_loop` runs once per frame: move the morph forward, update the camera, copy the shared numbers (`uMix`, `uTime`, `uScale`, `uFocus`) into the shaders, update every scene object, draw, and send the `frame` event.
+- `select(index)` is the centre of the tab. It asks the universe for the 8 most similar stored words and for the photos that match, then `_showBoard` moves the words onto the board, shows the rings and the photo row, picks the five region names, and flies the camera to a fixed place in front of the board.
+- `_refreshStates` lights the chosen word and its 8 words, writes their labels ("puppy 69%"), and dims everything else.
+- `choosePhrase(text)` handles text typed by the viewer. A stored word is simply chosen. Anything else is turned into a vector by the CLIP model in the browser (`src/ai/`), added as a new star, and chosen. Its label says "computed in your browser". Nothing is saved.
+- `_canPick` is what makes the map a backdrop: photos can never be clicked, and while a word is chosen only its 8 words can.
+- Pointer handling is in `_onPointerDown`, `_onPointerMove`, `_onPointerUp`: a press that moves less than 5 pixels is a click. Hover picking runs at most once per frame. Any input anywhere on the page stops the slow turn of the camera.
+- `setMode` opens one of the two tabs, `'llm'` or `'explore'`. Any other name (from an old link) opens Related words.
 - Idea to know first: the app is the only place that changes `state.mode` and `state.selected`. Everything else reads them.
 
 ### `src/core/state.js`: shared state and small helpers
 
 - `bus` is a very small event system: `bus.on(name, callback)` to listen, `bus.emit(name, data)` to tell everyone. It lets the user interface react to the app without the app knowing who listens.
-- `state` is one plain object with what is shown now: the mode, the layout, the selected and hovered item, the neighbours, the category filter, the honesty switch and the time.
-- `easeInOut` and `easeOut` turn a steady 0-to-1 into one that starts and ends gently; `clamp01` and `smoothstep` are the usual helpers.
+- `state` is one plain object with what is shown now: the tab, the chosen and the hovered item, the 8 words, the photos and the time.
+- `easeInOut` turns a steady 0-to-1 into one that starts and ends gently.
 - `escapeHtml` makes text safe to put into HTML. Everything a user typed goes through it.
 
 ### `src/core/renderer.js`: renderer, camera and glow
@@ -282,152 +284,141 @@ Three ideas to know first:
 
 ### `src/data/loader.js`: loading the data files
 
-- `loadUniverse(onProgress)` fetches `data/universe.json` and the binary files next to it, and reports progress from 0 to 1 for the loading bar.
+- `loadUniverse(onProgress)` fetches `data/universe.json`, then the vectors, the averages, the map (the UMAP layout) and the photo credits, and reports progress from 0 to 1 for the loading bar.
 - `fetchDataFile` tries a download up to three times with a short wait in between, so one network hiccup does not break the page.
 - `fetchNumbers` turns a binary file into a `Float32Array`: the files are just long rows of numbers, and `universe.json` says how to read them.
 
 ### `src/data/embeddings.js`: the vector maths
 
-- `normalize` scales a vector to length 1. `dot` multiplies two vectors number by number and adds up; for vectors of length 1 that is the cosine similarity.
-- `slerp` blends two unit vectors along the arc between them (not along the straight line), so the blend keeps a sensible direction. Concept Fusion uses it.
+- `normalize` scales a vector to length 1.
 - `centre` subtracts the average vector and normalises again: the same step the pipeline does, so that a vector made in the browser fits the stored ones.
-- `Space` holds all vectors in one long array. `sims(query)` gives the similarity of the query to every item; `topK(query, k, skip)` gives the `k` most similar ones.
-- `place` gives a new vector a 3D position: the weighted average of where its 8 most similar concepts sit, with more weight for the more similar ones.
+- `Space` holds all vectors in one long array. `sims(query)` gives the similarity of the query to every item (a dot product each); `topK(query, k, skip)` gives the `k` most similar ones.
+- `place` gives a new vector a 3D position: the weighted average of where its 8 most similar words sit, with more weight for the more similar ones. It is used for a typed phrase.
 
 ### `src/scene/universe.js`: all the items and the morph
 
-- `Universe` owns every per-item array: the vectors, the layouts, the colours, the kind (text or image) and the state. The arrays have room for 192 items added by the user.
-- `morphTo(layout, seconds)` starts a move to another layout; `update(dt)` moves it forward each frame; `setBlend` shows an exact mix of two layouts (the layer slider). `cur` is the same blend computed in JavaScript, for picking, labels and the arcs.
-- `nearest(vector)` finds the most similar items in 512 dimensions. Texts and images are ranked separately, because similarities between a text and an image are on a lower scale than between two texts.
-- `add(...)` puts a new item in: `_placeInLayouts` gives it a position in every layout (with `place`), `_voteCategory` gives it the category of its 5 most similar concepts, `_trustOf` computes its trust score.
-- `centroids()` gives the middle and the spread of each category; the nebulae, the cluster names and "travel to category" use it.
+- `Universe` owns every per-item array: the vectors, the map positions, the colours, the kind (word, photo or typed phrase) and the state. The arrays have room for 192 typed phrases.
+- `morphTo(layout, seconds)` starts a move to other positions; `update(dt)` moves it forward each frame. `cur` is the same blend computed in JavaScript, for picking and labels.
+- `nearestWords(vector, count, leaveOut)` gives the most similar stored words, and `nearestPhotos(vector, count)` the stored photos at or above the 20% cut-off. Both use `_rank`, which ranks one kind of item at a time: similarities between a word and a photo are on a lower scale than between two words.
+- `addPhrase(label, vector, now)` puts a typed phrase in: `place` gives it a position on the map among its most similar words, and `_voteCategory` gives it the colour of the category of its 5 most similar words.
+- `centroids()` gives the middle and the spread of each category; the nebulae and the region names use it.
+
+### `src/scene/board.js`: the board
+
+- `distanceFor(similarity)` is the one rule of the board: distance from the middle = 30 × (1 − similarity). `percent(similarity)` writes a similarity as "69%".
+- `layoutFor(home, centre, neighbours)` copies the map positions and moves only the 8 words: each one goes to its distance, in the direction of one of 8 fixed spots (`WORD_ANGLES`). The angle means nothing; it only spreads the words out. Four spots are on the left and four on the right, and the four most similar words (the ones closest to the middle) get the spots at the left and right, where labels have the most room.
+- The rings are one flat square with a shader (`shaders/board.glsl.js`). `ringLabels()` gives the five labels 80% to 0%, each written at its own ring.
+- `show`, `hide` and `update` fade the rings in and out.
+
+### `src/scene/photoRow.js`: the photos under the board
+
+- Up to three flat squares in the 3D scene, each textured with its own rectangle of the atlas. They are not HTML images.
+- `update` runs every frame: `_boardBottom` finds how far below the middle the lowest point of the board appears (by perspective), and the row is hung just under it, along the camera's own "right" direction, facing the camera.
+- `tileAt(x, y)` says which tile is under the mouse, by projecting each tile to the screen. `setHovered` lights its frame and shows its credit (`creditText`).
 
 ### `src/scene/conceptCloud.js`: the stars
 
 - One `THREE.Points` object for all items: one point each, drawn by `shaders/point.glsl.js`.
 - It only connects the universe's arrays to the shader as attributes. All the work happens in the shader.
 
-### `src/scene/imageCloud.js`: the photos
+### `src/scene/imageCloud.js`: the photos on the map
 
-- One square is drawn once per item ("instanced"); the shader throws away the squares of items that are not images.
-- All curated photos are tiles in one big picture, the atlas (`_loadAtlas`). Each item knows the rectangle of its tile.
-- Photos the user drops in are drawn into a second atlas, a canvas (`_createUserAtlas`, `addUserImage`). `userThumb` makes the small copy that the side panel shows and that is saved.
-
-### `src/scene/planets.js`: spheres with real lighting
-
-- Up close, stars become small planets: the selected concept is a sun, its neighbours are planets, and so are the concepts nearest the camera.
-- `update` has three steps: `_chooseSpheres` (which items, how big), `_writeInstances` (position, spin, size and colour of each), `_updateSunAndLight` (the light sits at the selected concept).
-- `radiusOf(i)` tells the picker how big item `i` is right now, so a sphere can be clicked anywhere on its surface.
-
-### `src/scene/connections.js`: arcs to the neighbours
-
-- Draws one curved tube from the selected item to each neighbour, thicker for more similar ones.
-- Each arc is a quadratic Bezier curve: start, end, and a control point pushed sideways from the middle so the arc bows.
-- `update` builds the arcs again while the items move, and lets them grow out from the selection in 0.9 seconds.
-
-### `src/scene/fusionPath.js`: Concept Fusion
-
-- Blends two concepts in 512 dimensions with `slerp`, at 49 steps from A to B.
-- `_computeBlends` finds, for each step, the 8 concepts most similar to the blend (never A or B themselves) and a weight for each. `_pathPoints` puts the step at the weighted average of where those concepts sit, pins the two ends onto A and B, and smooths the line.
-- `setAlpha` moves the probe along the path and looks up what the current blend is closest to; `_drawTethers` draws thin lines from the probe to those.
-- `_updateRidePose` computes where the camera should be for the ride: behind and above the probe, looking ahead.
-- Idea to know first: the path is not a straight line between A and B, because each blend is placed among the concepts it actually resembles.
+- One square is drawn once per item ("instanced"); the shader throws away the squares of items that are not photos.
+- All photos are tiles in one big picture, the atlas (`_loadAtlas`). Each item knows the rectangle of its tile. The photo row uses the same atlas.
 
 ### `src/scene/environment.js`: sky, nebulae, shockwaves
 
 - `_createSky` makes the star background (computed in the shader, no picture). `_createNebulae` puts one soft cloud at the middle of each category. `_createRings` makes four rings that are used again and again.
-- `shockwave(index, colour)` starts a ring at a newly added item.
-- `update` fades the nebulae (they are dimmed in the honesty view) and lets the rings grow and fade.
+- `shockwave(index, colour)` starts a ring at a typed phrase when it appears.
+- `update` keeps the nebulae on their categories and lets the rings grow and fade.
 
 ### `src/scene/labels.js`: text labels
 
 - Labels are ordinary HTML elements placed over the picture. There is a fixed pool of 288; nothing is created while the app runs.
-- Each frame `update` collects what should be labelled (`_collectEntries`: the selection, its neighbours, the hovered item, tags, cluster names, a few items near the camera), projects each point to the screen (`_project`) and moves one pooled element there (`_show`).
-- `set(group, entries)` replaces one group of labels (`'sel'`, `'hover'`, `'tags'`). The lab shows its labels through the same object (`app.labels`).
-- Cluster names that would overlap on screen are moved down a row (`clearOfOtherClusters`).
+- Each frame `update` collects what should be labelled (`_collectEntries`: the chosen word and its 8 words, the ring values and the photo heading, the hovered item, region names, a few items near the camera), projects each point to the screen (`_project`) and moves one pooled element there (`_show`).
+- A label entry with `awayFrom` is written on the outer side of its point: to the left when its point is left of that item on screen. The 8 words of the board use it, so no label runs across the board.
+- `regionNamesBelow` keeps region names out of the top of the page, where the heading is.
+- `set(group, entries)` replaces one group of labels (`'sel'`, `'board'`, `'hover'`, `'tags'`). The lab shows its labels through the same object (`app.labels`).
+- `regions` is the list of region names to write large while a board is shown (the five nearest); with no board, all sixteen names are shown small, and names that would overlap are moved down a row (`clearOfOtherClusters`).
 
 ### `src/scene/tube.js`: tubes along curves
 
-- `TubeBatch` holds the geometry of several tubes in one mesh. `write(slot, points, radius, ...)` builds one tube along a list of points; `commit(count)` sends the result to the graphics card.
+- `TubeBatch` holds the geometry of several tubes in one mesh. `write(slot, points, radius, ...)` builds one tube along a list of points; `commit(count)` sends the result to the graphics card. The lab uses it for columns, attention lines and bridges.
 - At every point of the curve a ring of vertices is placed around it. To do that, each point needs two directions at a right angle to the curve.
 - Idea to know first (parallel transport): those two directions are not computed fresh at every point, because then the rings could suddenly flip and the tube would twist. The pair from the previous point is carried along and only corrected so it stays at a right angle to the curve (`updateFrame`, `removePartAlongTangent`).
 - `sampleBezier` gives points along a quadratic Bezier curve, at equal steps of the curve's parameter `t` from 0 to 1.
 
 ### `src/interact/cameraRig.js`: moving the camera
 
-- Four ways of moving, and `update` runs exactly one per frame: a flight (`_updateTravel`), following a moving pose (`_updateFollow`, used for the fusion ride), free flight with the keyboard (`_updateFly`), or the ordinary orbit control.
-- `travelTo(target, distance)` and `travelToPose(position, target)` start a flight; both return a promise that resolves on arrival.
-- During a flight the position follows a gently curved path (a quadratic Bezier curve) and the direction is blended with a quaternion slerp, which turns the camera evenly and by the shortest way. The field of view widens a little in the middle for a sense of speed.
-- The numbers that set the feel (durations, bend of the path, fly speed) are named constants at the top.
+- Three ways of moving, and `update` runs exactly one per frame: a flight (`_updateTravel`), free flight with the keyboard (`_updateFly`, on the F key), or the ordinary orbit control, which can also turn slowly by itself (`autoRotate`).
+- `travelToPose(position, target)` starts a flight and returns a promise that resolves on arrival. `reset` flies back to the opening view.
+- During a flight the position moves along a straight line with a gentle start and stop, and the direction is blended with a quaternion slerp, which turns the camera evenly and by the shortest way. The field of view widens a little in the middle for a sense of speed.
+- The numbers that set the feel (durations, fly speed) are named constants at the top.
 
 ### `src/interact/picker.js`: what is under the mouse
 
 - `ray(x, y)` builds the ray from the camera through a point of the page. `pick(x, y)` returns the index of the item under it, or -1.
 - For every item it computes the distance from the item's centre to the ray: with `along` = how far along the ray the closest point is (a dot product), the distance squared is `|toItem|² − along²` (Pythagoras).
-- A star has no size in the world, so it counts as hit within 11 pixels; those pixels are converted to world units at the star's depth. Photos and planets use their real size.
-- The lab makes a second `Picker` for its own points; it works on anything that has a count, positions and kinds.
+- A star has no size in the world, so it counts as hit within 11 pixels; those pixels are converted to world units at the star's depth. The lab's balls use their real size.
+- `canPick(i)` lets the owner say which items may be picked right now. The app uses it to make the map a backdrop.
+- The lab makes its own `Picker`s for its points; a picker works on anything that has a count, positions and kinds.
 - Of all items that are hit, the one closest to the ray wins, with a small preference for items nearer the camera.
 
-### `src/interact/tour.js`: the guided tour
+### `src/ui/words.js`: the line, the five words and the trail
 
-- `start()` calls seven scenes in order (`_sceneOverview`, `_sceneNeighbours`, `_sceneFusion`, `_sceneLayers`, `_sceneLab`, `_sceneHonesty`, `_sceneYours`). Each scene changes the mode or moves the camera, shows a caption, and waits.
-- `stop()` ends the tour at any time. Each scene checks after every wait whether the tour was stopped (`_stopIfCancelled`).
-- `_firstKnown(...words)` picks the first of several words that exists in the data, so the tour still works if the word lists change.
+- `START_WORDS` are the five words offered when the tab opens. Each has at least two photos above the cut-off (`validate.py` checks that).
+- The first look: `startFirstLook` waits two seconds and then chooses the first word. Any click, key or scroll cancels the wait (`cancelFirstLook`).
+- The trail: `addToTrail` remembers the last five words; choosing a word that is already in the trail goes back to it and drops what came after. `drawTrail` draws it as buttons.
 
 ### `src/ui/chrome.js`: buttons, menus and keys
 
-- `initChrome` calls one small function per part of the page: the legend, the More menu, the mode buttons, the tool buttons, the model status chip, image upload (button and drag-and-drop), the help sheet, the tour button, presentation mode and the keyboard shortcuts.
+- `initChrome` calls one small function per part of the page: the More menu, the two tabs, the Reset button, the model status chip, the help sheet, presentation mode and the keyboard shortcuts.
 - `toast(message)` shows a short message at the bottom of the page. Other files import it.
-- `syncMode` makes the tabs, the buttons and the hint line match the current mode. It runs whenever the app says that the mode, the lab's view or the lens changed. (A change of layout has its own small handler that lights the right layout button.)
+- `syncMode` makes the tabs and the More menu match what is open. It runs whenever the app says that the tab or the lab's view changed.
 - `handleEscape` decides what the Escape key closes, in a fixed order.
-
-### `src/ui/panel.js`: the side panel
-
-- Shows the selected item (`renderSelection`): its picture or coloured dot, its closest concepts and images with a similarity bar each, and how well the 3D map keeps its neighbours (`honestyHtml`).
-- After a semantic search it shows the results (`renderSearch`).
-- The HTML is built by small functions (`leadHtml`, `rowHtml`, `listHtml`, `mediaHtml`); `wireRows` and `wireActions` then attach the click handlers.
-
-### `src/ui/context.js`: controls of the current mode
-
-- The bar above the mode buttons. `render` draws the controls for the mode the map is in: `renderFusion` (two fields, a slider, Ride), `renderLayers` (the layer slider with a small chart of cluster quality per layer) or `renderLens` (two fields and the concepts at each end of the axis).
-- While only the slider moves, `updateFusion` and `updateLayers` change the numbers in place, so a text field the user is typing in is not replaced.
-- `resolveConcept` turns typed text into an item: an existing concept if there is one, otherwise the text is added as a new concept.
 
 ### `src/ui/search.js`: the search field
 
-- While typing, `matchingItems` lists concepts whose label starts with (or contains) the text. This is plain text matching and needs no model.
-- The last suggestion is always "ask the AI": it embeds the phrase with CLIP in the browser and shows what is closest in meaning (`app.semanticSearch`).
+- While typing, `matchingItems` lists stored words whose label starts with (or contains) the text. This is plain text matching and needs no model.
+- The last suggestion always takes the text exactly as typed (`app.choosePhrase`): the CLIP model then runs in the browser on that phrase.
 - Arrow keys move the highlight, Enter chooses (`chooseRow`).
 
 ### `src/ai/embedClient.js`: asking the model, from the page
 
-- The CLIP model runs in a web worker, so the page does not freeze while it computes. This file is the page's side: `text(phrase)` and `image(file)` return a promise for a vector.
-- The worker is only created on first use (`_start`), so a visitor who never searches never downloads the model.
+- The CLIP text model runs in a web worker, so the page does not freeze while it computes. This file is the page's side: `text(phrase)` returns a promise for a vector.
+- The worker is only created on first use (`_start`), so a visitor who never types a new phrase never downloads the model.
 - Every request gets a number, and the answer carries the same number; that is how each promise finds its own answer (`_call`, `_onMessage`).
 - Before a vector is returned, the stored average is subtracted and it is scaled to length 1 again (`centre`), so it fits the stored vectors. Phrases that were asked before are answered from a small cache.
 
 ### `src/ai/embedWorker.js`: CLIP in the browser
 
-- Runs the model with the transformers.js library. `handleMessage` answers the four kinds of message: `config`, `warm`, `text` and `image`.
-- The text half and the image half of the model are separate downloads. Each is loaded only when first needed (`loadText`, `loadVision`), and `progressReporter` tells the page how far the download is.
+- Runs the text half of the model with the transformers.js library. `handleMessage` answers the two kinds of message: `config` and `text`.
+- The model is downloaded only when first needed (`loadText`), and `progressReporter` tells the page how far the download is.
 - `embedText` follows the same recipe as the pipeline: put the phrase into each of the three templates, embed, scale each result to length 1, add them up, scale to length 1 again.
 - Idea to know first: the browser must compute exactly what the pipeline computed, or new vectors would not fit the stored ones. `tools/parity.html` checks this.
 
 ### `src/shaders/point.glsl.js`: the star shader
 
-- The vertex shader places each star at the mix of its two positions, and decides its size and brightness from its state (normal, neighbour, selected, search hit, hovered).
+- The vertex shader places each star at the mix of its two positions, and decides its size and brightness from its state (normal, neighbour, selected, hovered).
 - Size on screen is `size * uScale / depth`: perspective done by hand, because a GL point has a fixed size in pixels.
+- Stars that are lit stand still; the others drift a little. On the board a star's distance from the middle is a measurement, so it must not sway.
 - The fragment shader turns the square point into a round star with a soft halo and a bright centre.
 
 ### `src/shaders/image.glsl.js`: the photo shader
 
 - The square is pushed out from the item's centre in view space (where x is right and y is up on the screen), so it always faces the camera. This is called a billboard.
-- The fragment shader looks the photo up in the atlas, rounds the corners and draws a frame in the category colour.
+- The fragment shader looks the photo up in the atlas, rounds the corners and draws a frame in the category colour. Photos fade far back while a board is shown.
+
+### `src/shaders/board.glsl.js`: the rings and the photo tiles
+
+- The ring shader draws on one flat square. For each pixel it takes the distance from the middle and asks how far that is from the nearest ring; `fwidth` turns that into pixels, so the line is about one pixel wide and smooth at any zoom.
+- The photo tile shader shows one rectangle of the atlas, with rounded corners from a signed distance (negative inside the shape, positive outside) and a thin frame that lights up under the mouse.
 
 ### `src/shaders/planet.glsl.js`: lighting by hand
 
-- The planet's light is written out term by term: ambient (a little light everywhere), Lambert diffuse (the cosine of the angle between the surface and the light), Blinn-Phong specular (a small highlight), a Fresnel rim (a glow at the outline), and a light that gets weaker with distance.
-- The surface pattern is not a picture: it is computed from noise, different for every planet.
+- Used by the lab's Space view (`src/lab/tokenScene.js`) for its spheres.
+- The light is written out term by term: ambient (a little light everywhere), Lambert diffuse (the cosine of the angle between the surface and the light), Blinn-Phong specular (a small highlight), a Fresnel rim (a glow at the outline), and a light that gets weaker with distance.
+- The surface pattern is not a picture: it is computed from noise, different for every sphere.
 - The sun gives off light itself, so its shader has no lighting formula, only a moving noise pattern.
 
 ### `src/shaders/noise.glsl.js`: random numbers for shaders
@@ -443,8 +434,8 @@ Three ideas to know first:
 
 ### `src/shaders/flow.glsl.js`: the tube shader
 
-- Used by the arcs, the fusion path, the lens axis and the lab's tubes. The colour runs from one end colour to the other.
-- Brightness is the sum of a steady glow and pulses that travel along the tube; `uReveal` cuts the tube off so that it can grow out from its start.
+- Used by the lab's tubes. The colour runs from one end colour to the other.
+- Brightness is the sum of a steady glow and pulses that travel along the tube (the Space view uses the pulses; the tower switches them off); `uReveal` cuts the tube off so that it can grow out from its start.
 
 ### `tools/parity.html`: do browser and pipeline agree?
 
@@ -462,13 +453,24 @@ The files in `tools/tests/` open the page in a real Chrome and check what a view
 - All three must be there, with the ride stopped, within 10 seconds. It also compares the word on the card with the model's real answer read from the trace.
 - This is the simplest test file. Read it first to see how the others work.
 
-### `tools/tests/e2e_first.mjs`, `e2e_tower.mjs`, `e2e_lab.mjs`, `e2e.mjs`: the larger tests
+### `tools/tests/e2e_words_ten_seconds.mjs`: the first ten seconds of Related words
+
+- The same idea for the second tab: open `?mode=explore` and send no click, key or scroll.
+- Within 10 seconds the page must show the line, a word in the middle, and 8 labelled words around it.
+- It works out the similarity of each of the 8 words again from the two stored vectors, and checks that a more similar word is never further from the middle than a less similar one.
+
+### `tools/tests/e2e_words.mjs`: Related words in detail
+
+- The first look, the board and its rings, the walk and the trail, the photo row and its credits, the backdrop and the slow turn, a typed phrase, fly mode, old links, and what was removed.
+- It is written in the same plain style as the code: small helper functions that run inside the page and report what is there (`lookAtBoard`, `lookAtPhotos`, ...), and one `check(...)` per thing that must be true.
+- The part about a typed phrase downloads the CLIP model, so it needs the internet.
+
+### `tools/tests/e2e_first.mjs`, `e2e_tower.mjs`, `e2e_lab.mjs`: the larger tests of the lab
 
 - `e2e_first.mjs`: the opening ride, how any input stops it, and that every link to an example still opens it.
 - `e2e_tower.mjs`: the tower in detail: tiles, brightness, attention, the answer card, two rows and meters, removing a head, the controls and the More menu.
 - `e2e_lab.mjs`: the older Space view. It needs the local model server.
-- `e2e.mjs`: the concept map.
 - Each one moves the real mouse and presses real keys, then reads values from the page and compares them with what the data says they should be. Every comparison is one `check('what should be true', condition, details)` line.
-- These four files were written while the app was built and are dense: many checks, long lines. They were left as they are on purpose, because they are the proof that the readability pass changed nothing.
+- These three files were written while the app was built and are dense: many checks, long lines. They were left as they are on purpose, because they are the proof that the readability pass changed nothing.
 - `shot.mjs` takes one screenshot of a given link. It was used for the figures in the report.
 - Idea to know first: the tests read numbers from the same objects the page draws from (for example `neuroscape.lab.tower`), so a test can say "the meter must show exactly what the trace file says".
