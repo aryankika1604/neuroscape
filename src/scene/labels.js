@@ -46,6 +46,7 @@ const forward = new THREE.Vector3();
 const spot = { x: 0, y: 0, distance: 0, depth: 0 };      // where the current label goes on screen
 
 export class Labels {
+  /** `root` is the page element that holds the labels. The whole pool of elements is created here, hidden. */
   constructor(universe, camera, view, root) {
     this.u = universe;
     this.camera = camera;

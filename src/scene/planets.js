@@ -22,6 +22,7 @@ const position = new THREE.Vector3();
 const scale = new THREE.Vector3();
 
 export class Planets {
+  /** Create the spheres, the sun and the light. The camera is needed to find the concepts near it. */
   constructor(universe, camera) {
     this.u = universe;
     this.camera = camera;

@@ -14,6 +14,7 @@ const RING_START_RADIUS = 2;
 const RING_GROWTH = 26;              // how much the radius grows over the lifetime
 
 export class Environment {
+  /** Build the sky, one nebula per category and the shockwave rings, all inside `this.group`. */
   constructor(universe) {
     this.u = universe;
     this.group = new THREE.Group();

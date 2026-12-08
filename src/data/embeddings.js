@@ -55,6 +55,7 @@ export function centre(raw, mean) {
 
 /** All the embedding vectors, stored one after another in a single long array. */
 export class Space {
+  /** `initial` holds the vectors known at the start; the rest of the room is for vectors added later. */
   constructor(dim, capacity, initial) {
     this.dim = dim;                  // numbers per vector (512)
     this.capacity = capacity;        // how many vectors fit

@@ -14,6 +14,7 @@ const MAX_ANISOTROPY = 8;                      // keeps photos sharp when seen a
 const THUMB_QUALITY = 0.8;                     // JPEG quality of the small copies kept for the side panel
 
 export class ImageCloud {
+  /** `shared` holds the uniforms that every material of the universe uses (see app.js). */
   constructor(universe, shared, renderer) {
     this.u = universe;
     this.geometry = this._buildGeometry(universe);

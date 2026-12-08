@@ -11,6 +11,7 @@ const START_ERROR = 'The AI model could not be started';
 function ignoreStatus() {}
 
 export class EmbedClient {
+  /** `universe` gives the name of the model, the templates and the stored averages; `onStatus` is told about loading. */
   constructor(universe, onStatus = ignoreStatus) {
     this.u = universe;
     this.onStatus = onStatus;                     // called with { state: 'loading' | 'ready' | 'error', ... }

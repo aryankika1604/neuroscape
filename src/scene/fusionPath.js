@@ -44,6 +44,7 @@ const sideways = new THREE.Vector3();
 const tetherColor = new THREE.Color();
 
 export class FusionPath {
+  /** Create the path, the tethers and the probe. They stay hidden until two concepts are chosen with set(). */
   constructor(universe) {
     this.u = universe;
     this.group = new THREE.Group();

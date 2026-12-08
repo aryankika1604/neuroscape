@@ -42,6 +42,7 @@ const lookMatrix = new THREE.Matrix4();
 const followRotation = new THREE.Quaternion();
 
 export class CameraRig {
+  /** `onFovChange` is called whenever the field of view changes (the app then works out its pixel scale again). */
   constructor(camera, canvas, onFovChange = () => {}) {
     this.camera = camera;
     this.canvas = canvas;

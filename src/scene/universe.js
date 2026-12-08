@@ -28,6 +28,7 @@ export function isImageKind(kind) {
 }
 
 export class Universe {
+  /** `data` is what loadUniverse() returns: the settings (meta) and the arrays of numbers. */
   constructor(data) {
     const meta = data.meta;
     this.meta = meta;
@@ -270,6 +271,7 @@ export class Universe {
   _rank(vec, k, wantImage, skip) {
     if (!k) return [];
     const kind = this.kind;
+    // true for the items that must not be in the list
     function leaveOut(j) {
       if (skip && skip(j)) return true;
       return isImageKind(kind[j]) !== wantImage;
@@ -355,6 +357,7 @@ export class Universe {
     // Layouts are built from text concepts and images are projected into them (pipeline/build.py),
     // so a new item of either kind is placed among its nearest *text* concepts that were there before it.
     const kind = this.kind;
+    // true for the items that must not place the new one: images, the new item itself and anything newer
     function notAnOlderConcept(j) {
       return j >= i || isImageKind(kind[j]);
     }

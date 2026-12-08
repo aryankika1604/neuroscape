@@ -26,6 +26,7 @@ let vision = null;    // Promise<{ processor, model }>, once the vision tower ha
  */
 function progressReporter(part) {
   const files = new Map();      // file name -> [bytes loaded, bytes in all]
+  // the library calls this for every piece of a file that arrives
   function report(event) {
     if (event.status !== 'progress' || !event.total) return;
     files.set(event.file, [event.loaded, event.total]);
@@ -46,6 +47,7 @@ function loadText() {
   return text;
 }
 
+/** Download the tokenizer and the text half of the model. */
 async function downloadText() {
   const progress_callback = progressReporter('text');
   const tokenizer = await AutoTokenizer.from_pretrained(modelName, { progress_callback });
@@ -59,6 +61,7 @@ function loadVision() {
   return vision;
 }
 
+/** Download the image processor and the image half of the model. */
 async function downloadVision() {
   const progress_callback = progressReporter('vision');
   const processor = await AutoProcessor.from_pretrained(modelName, { progress_callback });

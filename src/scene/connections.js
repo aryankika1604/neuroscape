@@ -17,6 +17,7 @@ const sideways = new THREE.Vector3();
 const chord = new THREE.Vector3();           // the straight direction from start to end
 
 export class Connections {
+  /** `max` is the most arcs that can be drawn at once. */
   constructor(universe, max = 16) {
     this.u = universe;
     this.batch = new TubeBatch(max, ARC_SEGMENTS, ARC_RADIAL);

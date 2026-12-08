@@ -7,6 +7,7 @@ const LAB_WAIT_TRIES = 80;           // the tour waits up to 80 x 0.1 seconds fo
 const LAB_RIDE_RATE = 2.6;           // speed of the ride up the tower, in floors per second
 
 export class Tour {
+  /** The tour drives the app through its ordinary methods, as a visitor would with the mouse. */
   constructor(app) {
     this.app = app;
     this.running = false;
@@ -70,6 +71,7 @@ export class Tour {
     if (token === this.token) this.stop();
   }
 
+  /** Scene 1: the whole map, slowly turning. */
   async _sceneOverview(token) {
     const app = this.app;
     app.setMode('explore');
@@ -82,6 +84,7 @@ export class Tour {
     await this.wait(7, token);
   }
 
+  /** Scene 2: select one concept and fly to it. */
   async _sceneNeighbours(token) {
     const dog = this._firstKnown('dog', 'cat');
     this.app.select(dog, { travel: true });
@@ -89,6 +92,7 @@ export class Tour {
     await this.wait(8, token);
   }
 
+  /** Scene 3: blend two concepts and ride the path between them. */
   async _sceneFusion(token) {
     const app = this.app;
     app.setMode('fusion');
@@ -100,6 +104,7 @@ export class Tour {
     app.stopFusionRide();
   }
 
+  /** Scene 4: play through the layers of the text model. */
   async _sceneLayers(token) {
     const app = this.app;
     app.setMode('layers');
@@ -129,6 +134,7 @@ export class Tour {
     await this.wait(12, token);
   }
 
+  /** Scene 6: the honesty view, first in the UMAP layout, then in PCA. */
   async _sceneHonesty(token) {
     const app = this.app;
     app.setMode('explore');
@@ -142,6 +148,7 @@ export class Tour {
     app.setHonesty(false);
   }
 
+  /** Scene 7: the closing caption. */
   async _sceneYours(token) {
     this.say('Now it is yours. Search any idea, add your own words and images, and see where the model puts them.');
     await this.wait(6, token);

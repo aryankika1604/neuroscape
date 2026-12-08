@@ -67,6 +67,7 @@ const LENS_TAG_X = 190;                      // where the two labels at the ends
 const NEW_ITEM_ANCHOR = 0.25;                // see place() in data/embeddings.js
 
 export class App {
+  /** `data` is what loadUniverse() returns, `canvas` the 3D picture, `labelRoot` the element the labels go into. */
   constructor(data, canvas, labelRoot) {
     this.canvas = canvas;
     const made = createRenderer(canvas);
