@@ -19,15 +19,66 @@ import { EmbedClient } from './ai/embedClient.js';
 import { place, normalize } from './data/embeddings.js';
 import { DATA_URL } from './data/loader.js';
 
-const STORE_KEY = 'neuroscape.user.v1';
+const STORE_KEY = 'neuroscape.user.v1';      // where the user's additions are kept in localStorage
+const MAX_SAVED_ITEMS = 48;
+const LONG_AGO = -100;                       // "birth time" of an item that should not play its pop-in animation
+const MAX_LINKS = 16;                        // arcs drawn from a selected concept
+
+// Frame loop
+const MAX_FRAME_SECONDS = 0.1;               // a long pause (another tab was in front) counts as one tenth of a second
+const UNIFORM_FOLLOW_RATE = 5;               // how quickly dimming, honesty colours and image fading follow their targets
+
+// Opening animation
+const INTRO_BALL_RADIUS = 2;
+const INTRO_SECONDS = 4.2;
+
+// Pointer
+const CLICK_MAX_MOVE = 5;                    // pixels; a press that moves further is a drag
+const DOUBLE_CLICK_MS = 380;
+const DOUBLE_CLICK_MAX_MOVE = 8;
+
+// Camera distances
+const TEXT_VIEW_DISTANCE = 40;               // how far the camera stops from a concept it travels to
+const IMAGE_VIEW_DISTANCE = 32;
+const SEARCH_VIEW_DISTANCE = 46;
+const CATEGORY_MIN_DISTANCE = 70;
+const CATEGORY_DISTANCE_FACTOR = 3.2;        // times the spread of the category
+const FUSION_MIN_DISTANCE = 70;
+const FUSION_DISTANCE_FACTOR = 1.7;          // times the straight distance from A to B
+const FUSION_FRAME_DROP = 0.17;              // the path is shown this share of the distance above the middle of the screen
+const FUSION_FRAME_SECONDS = 1.6;
+
+// Animations
+const MODE_MORPH_SECONDS = 1.6;
+const LAYOUT_MORPH_SECONDS = 2.2;
+const LENS_CLEAR_SECONDS = 1.8;
+const FUSION_RIDE_SECONDS = 11;              // the ride from A to B
+const LAYERS_PER_SECOND = 1.15;              // speed of "Play" in Layers mode
+
+// Semantic Lens
+const LENS_MAX_Z = 3.4;                      // concepts further than 3.4 standard deviations from the mean are pulled in
+const LENS_UNITS_PER_Z = 52;                 // world units along x for one standard deviation
+const LENS_FLATTEN = 0.38;                   // the other two directions keep 38% of their UMAP size
+const LENS_EXTREMES = 7;                     // concepts listed at each end of the axis
+const LENS_AXIS_START = -185;
+const LENS_AXIS_LENGTH = 370;
+const LENS_AXIS_SEGMENTS = 16;
+const LENS_TAG_X = 190;                      // where the two labels at the ends of the axis sit
+const NEW_ITEM_ANCHOR = 0.25;                // see place() in data/embeddings.js
 
 export class App {
   constructor(data, canvas, labelRoot) {
     this.canvas = canvas;
-    const R = createRenderer(canvas);
-    Object.assign(this, R);                       // renderer, scene, camera, composer, bloom, view
+    const made = createRenderer(canvas);
+    this.renderer = made.renderer;
+    this.scene = made.scene;
+    this.camera = made.camera;
+    this.composer = made.composer;
+    this.bloom = made.bloom;
+    this.view = made.view;
+    this.resize = made.resize;
+    this.updateScale = made.updateScale;
     this.u = new Universe(data);
-    const u = this.u;
 
     // Uniforms shared by every material that draws universe items.
     this.shared = {
@@ -35,35 +86,21 @@ export class App {
       uFocus: { value: 0 }, uHonesty: { value: 0 }, uHoverId: { value: -1 },
       uCat: { value: -1 }, uImageFade: { value: 1 },
     };
+    // Three of them change smoothly: each frame they move a little towards these values.
     this.targets = { focus: 0, honesty: 0, imageFade: 1 };
 
-    this.env = new Environment(u);
-    this.cloud = new ConceptCloud(u, this.shared);
-    this.images = new ImageCloud(u, this.shared, this.renderer);
-    this.planets = new Planets(u, this.camera);
-    this.links = new Connections(u, 16);
-    this.fusion = new FusionPath(u);
-    this.axis = new TubeBatch(1, 16, 6);          // lens axis
-    this.axis.mesh.visible = false;
-    this.scene.add(this.env.group, this.images.mesh, this.planets.group, this.cloud.mesh,
-      this.links.mesh, this.fusion.group, this.axis.mesh);
+    this._buildScene();
+    this._buildInteraction(labelRoot);
 
-    this.labels = new Labels(u, this.camera, this.view, labelRoot);
-    this.rig = new CameraRig(this.camera, canvas, () => this.updateScale());
-    this.picker = new Picker(u, this.camera, this.view, canvas);
-    this.picker.imageRadius = () => this.images.size * 0.5;
-    this.picker.sphereRadius = (i) => this.planets.radiusOf(i);
-    this.picker.imagesVisible = () => this.shared.uImageFade.value > 0.5;
-
-    this.embed = new EmbedClient(u, (s) => bus.emit('model', s));
+    this.embed = new EmbedClient(this.u, (status) => bus.emit('model', status));
     this.userThumbs = new Map();                  // item index -> data URL
     this.userItems = [];                          // persisted additions
     this.searchHits = [];
-    this.fusionSlot = 0;
+    this.fusionSlot = 0;                          // which end of the fusion the next clicked star replaces (0 = A, 1 = B)
     this.fusionPlaying = false;
-    this.layer = u.meta.nLayers - 1;
+    this.layer = this.u.meta.nLayers - 1;
     this.layerPlaying = false;
-    this.lens = null;
+    this.lens = null;                             // { from, to, high, low } while a Semantic Lens is applied
     this.clock = new THREE.Clock();
     this.time = 0;
     this.bloomOn = true;
@@ -72,6 +109,33 @@ export class App {
 
     this._bindPointer();
     this._loop = this._loop.bind(this);
+  }
+
+  /** Create everything that is drawn on the concept map and add it to the scene. */
+  _buildScene() {
+    const u = this.u;
+    this.env = new Environment(u);
+    this.cloud = new ConceptCloud(u, this.shared);
+    this.images = new ImageCloud(u, this.shared, this.renderer);
+    this.planets = new Planets(u, this.camera);
+    this.links = new Connections(u, MAX_LINKS);
+    this.fusion = new FusionPath(u);
+    this.axis = new TubeBatch(1, LENS_AXIS_SEGMENTS, 6);          // lens axis
+    this.axis.mesh.visible = false;
+    this.scene.add(this.env.group, this.images.mesh, this.planets.group, this.cloud.mesh,
+      this.links.mesh, this.fusion.group, this.axis.mesh);
+  }
+
+  /** Labels, camera control and picking. */
+  _buildInteraction(labelRoot) {
+    this.labels = new Labels(this.u, this.camera, this.view, labelRoot);
+    this.rig = new CameraRig(this.camera, this.canvas, () => this.updateScale());
+    this.picker = new Picker(this.u, this.camera, this.view, this.canvas);
+    // The picker asks the scene three things: how big photos are, whether an item is
+    // a sphere right now (and how big), and whether photos are shown at all.
+    this.picker.imageRadius = () => this.images.size * 0.5;
+    this.picker.sphereRadius = (index) => this.planets.radiusOf(index);
+    this.picker.imagesVisible = () => this.shared.uImageFade.value > 0.5;
   }
 
   // ------------------------------------------------------------------ boot
@@ -92,31 +156,41 @@ export class App {
     const u = this.u;
     this.introPending = false;
     for (let i = 0; i < u.count; i++) {
-      const r = 2 * Math.cbrt(Math.random()), th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-      u.cur.set([r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th)], i * 3);
+      // A random point inside a ball, evenly spread. The cube root keeps points from crowding
+      // at the centre, and acos(2r - 1) keeps them from crowding at the poles.
+      const radius = INTRO_BALL_RADIUS * Math.cbrt(Math.random());
+      const around = Math.random() * Math.PI * 2;                 // angle around the vertical axis
+      const fromPole = Math.acos(2 * Math.random() - 1);          // angle down from the top
+      const x = radius * Math.sin(fromPole) * Math.cos(around);
+      const y = radius * Math.cos(fromPole);
+      const z = radius * Math.sin(fromPole) * Math.sin(around);
+      u.cur.set([x, y, z], i * 3);
     }
-    u.morphTo(u.layouts.umap, 4.2, easeOut);
+    u.morphTo(u.layouts.umap, INTRO_SECONDS, easeOut);
     this.rig.autoRotate = true;
   }
 
+  /** One frame: move everything forward by the time that has passed, then draw. */
   _loop() {
     requestAnimationFrame(this._loop);
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const dt = Math.min(this.clock.getDelta(), MAX_FRAME_SECONDS);     // seconds since the last frame
     this.time += dt;
     state.time = this.time;
-    const u = this.u, sh = this.shared;
+    const u = this.u;
+    const shared = this.shared;
 
     this._advanceAnimations(dt);
     u.update(dt);
     this.rig.update(dt);
 
-    sh.uMix.value = u.mix;
-    sh.uTime.value = this.time;
-    sh.uScale.value = this.view.scale;
-    const k = Math.min(1, dt * 5);
-    sh.uFocus.value += (this.targets.focus - sh.uFocus.value) * k;
-    sh.uHonesty.value += (this.targets.honesty - sh.uHonesty.value) * k;
-    sh.uImageFade.value += (this.targets.imageFade - sh.uImageFade.value) * k;
+    shared.uMix.value = u.mix;
+    shared.uTime.value = this.time;
+    shared.uScale.value = this.view.scale;
+    // each frame these three cover a share of the remaining way to their target, so they ease in
+    const share = Math.min(1, dt * UNIFORM_FOLLOW_RATE);
+    shared.uFocus.value += (this.targets.focus - shared.uFocus.value) * share;
+    shared.uHonesty.value += (this.targets.honesty - shared.uHonesty.value) * share;
+    shared.uImageFade.value += (this.targets.imageFade - shared.uImageFade.value) * share;
 
     this.cloud.update();
     this.images.update();
@@ -133,90 +207,146 @@ export class App {
     bus.emit('frame', dt);
   }
 
+  /** The two things that play by themselves: the fusion ride and "Play" in Layers mode. */
   _advanceAnimations(dt) {
     if (this.fusionPlaying) {
-      const a = Math.min(1, this.fusion.alpha + dt / 11);
-      this.setFusionAlpha(a);
-      if (a >= 1) this.stopFusionRide();
+      const alpha = Math.min(1, this.fusion.alpha + dt / FUSION_RIDE_SECONDS);
+      this.setFusionAlpha(alpha);
+      if (alpha >= 1) this.stopFusionRide();
     }
     if (this.layerPlaying) {
-      const top = this.u.meta.nLayers - 1;
-      const l = Math.min(top, this.layer + dt * 1.15);
-      this.setLayer(l);
-      if (l >= top) { this.layerPlaying = false; bus.emit('layer', this.layer); }
+      const topLayer = this.u.meta.nLayers - 1;
+      const layer = Math.min(topLayer, this.layer + dt * LAYERS_PER_SECOND);
+      this.setLayer(layer);
+      if (layer >= topLayer) {
+        this.layerPlaying = false;
+        bus.emit('layer', this.layer);
+      }
     }
   }
 
   // --------------------------------------------------------------- pointer
 
+  /** Mouse, pen and touch on the 3D picture: hover, click, double click. (Dragging is the camera rig's job.) */
   _bindPointer() {
-    const c = this.canvas;
-    let down = null, lastMove = null, scheduled = false, lastClick = null;
-
-    c.addEventListener('pointerdown', (e) => {
-      down = { x: e.clientX, y: e.clientY, t: performance.now() };
-      this.rig.autoRotate = false;
-      if (this.fusionPlaying) this.stopFusionRide();
-      bus.emit('interact');
-    });
-    c.addEventListener('pointermove', (e) => {
-      lastMove = e;
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(() => {
-        scheduled = false;
-        if (down || this.rig.busy) return;
-        if (state.mode === 'llm') { this.lab.hover(this.lab.pick(lastMove.clientX, lastMove.clientY)); return; }
-        this.hover(this.picker.pick(lastMove.clientX, lastMove.clientY));
-      });
-    });
-    c.addEventListener('pointerleave', () => { if (state.mode === 'llm') this.lab.hover(this.lab.kind === 'tower' ? null : -1); else this.hover(-1); });
-    c.addEventListener('pointerup', (e) => {
-      if (!down) return;
-      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-      down = null;
-      if (moved > 5) return;                       // it was a drag, not a click
-      if (state.mode === 'llm') { this.lab.select(this.lab.pick(e.clientX, e.clientY)); return; }
-      const i = this.picker.pick(e.clientX, e.clientY);
-      // Double click / double tap is detected here rather than with the dblclick event,
-      // so it behaves the same for mouse, pen and touch.
-      const now = performance.now();
-      const double = lastClick && now - lastClick.t < 380 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 8;
-      lastClick = double ? null : { t: now, x: e.clientX, y: e.clientY };
-      if (i < 0) { if (state.mode !== 'fusion') this.clearSelection(); return; }
-      if (double) { this.select(i); this.travelTo(i); return; }
-      if (state.mode === 'fusion') this.pickFusionEndpoint(i);
-      else this.select(i);
-    });
-    c.addEventListener('wheel', () => { this.rig.autoRotate = false; }, { passive: true });
+    this.pointer = {
+      down: null,               // { x, y } where the button went down, while it is down
+      lastMove: null,           // the latest move event
+      hoverScheduled: false,    // true while a hover check is waiting for the next frame
+      lastClick: null,          // { time, x, y } of the previous click, to recognise a double click
+    };
+    const canvas = this.canvas;
+    canvas.addEventListener('pointerdown', (event) => this._onPointerDown(event));
+    canvas.addEventListener('pointermove', (event) => this._onPointerMove(event));
+    canvas.addEventListener('pointerleave', () => this._onPointerLeave());
+    canvas.addEventListener('pointerup', (event) => this._onPointerUp(event));
+    canvas.addEventListener('wheel', () => { this.rig.autoRotate = false; }, { passive: true });
   }
 
-  hover(i) {
-    if (i === state.hovered) return;
-    state.hovered = i;
-    this.shared.uHoverId.value = i;
-    this.canvas.classList.toggle('pointing', i >= 0);
-    this.labels.set('hover', i >= 0 ? [{ i, cls: 'nb' }] : []);
+  /** A press stops everything that moves the camera by itself. */
+  _onPointerDown(event) {
+    this.pointer.down = { x: event.clientX, y: event.clientY };
+    this.rig.autoRotate = false;
+    if (this.fusionPlaying) this.stopFusionRide();
+    bus.emit('interact');
+  }
+
+  /** Picking is costly, so it runs at most once per frame, with the latest mouse position. */
+  _onPointerMove(event) {
+    const pointer = this.pointer;
+    pointer.lastMove = event;
+    if (pointer.hoverScheduled) return;
+    pointer.hoverScheduled = true;
+    requestAnimationFrame(() => {
+      pointer.hoverScheduled = false;
+      if (pointer.down || this.rig.busy) return;          // no hover while dragging or while the camera flies
+      const { clientX, clientY } = pointer.lastMove;
+      if (state.mode === 'llm') {
+        this.lab.hover(this.lab.pick(clientX, clientY));
+        return;
+      }
+      this.hover(this.picker.pick(clientX, clientY));
+    });
+  }
+
+  /** The pointer left the picture: nothing is hovered any more. */
+  _onPointerLeave() {
+    if (state.mode === 'llm') this.lab.hover(this.lab.kind === 'tower' ? null : -1);
+    else this.hover(-1);
+  }
+
+  /** A release without much movement is a click: select what is under it, or travel to it on a double click. */
+  _onPointerUp(event) {
+    const pointer = this.pointer;
+    if (!pointer.down) return;
+    const moved = Math.hypot(event.clientX - pointer.down.x, event.clientY - pointer.down.y);
+    pointer.down = null;
+    if (moved > CLICK_MAX_MOVE) return;                   // it was a drag, not a click
+    if (state.mode === 'llm') {
+      this.lab.select(this.lab.pick(event.clientX, event.clientY));
+      return;
+    }
+    const index = this.picker.pick(event.clientX, event.clientY);
+
+    // Double click / double tap is detected here rather than with the dblclick event,
+    // so it behaves the same for mouse, pen and touch.
+    const now = performance.now();
+    const last = pointer.lastClick;
+    const isDouble = last && now - last.time < DOUBLE_CLICK_MS
+      && Math.hypot(event.clientX - last.x, event.clientY - last.y) < DOUBLE_CLICK_MAX_MOVE;
+    if (isDouble) pointer.lastClick = null;
+    else pointer.lastClick = { time: now, x: event.clientX, y: event.clientY };
+
+    if (index < 0) {
+      // a click on empty space clears the selection (in Fusion mode it does nothing)
+      if (state.mode !== 'fusion') this.clearSelection();
+      return;
+    }
+    if (isDouble) {
+      this.select(index);
+      this.travelTo(index);
+      return;
+    }
+    if (state.mode === 'fusion') this.pickFusionEndpoint(index);
+    else this.select(index);
+  }
+
+  /** Highlight the item under the pointer (-1 for none) and show its label. */
+  hover(index) {
+    if (index === state.hovered) return;
+    state.hovered = index;
+    this.shared.uHoverId.value = index;
+    this.canvas.classList.toggle('pointing', index >= 0);
+    if (index >= 0) this.labels.set('hover', [{ i: index, cls: 'nb' }]);
+    else this.labels.set('hover', []);
   }
 
   // ------------------------------------------------------------- selection
 
   /** Anything that acts on the CLIP universe leaves the LLM Lab first. */
-  _leaveLab() { if (state.mode === 'llm') this.setMode('explore'); }
-
-  select(i, { travel = false, silent = false } = {}) {
-    if (i < 0 || i >= this.u.count) return;
-    this._leaveLab();
-    state.selected = i;
-    state.neighbours = this.u.neighbours(i);
-    this.searchHits = [];
-    this.planets.setSelection(i, state.neighbours);
-    this.links.set(i, state.neighbours);
-    this._refreshStates();
-    if (!silent) bus.emit('select', i);
-    if (travel) this.travelTo(i);
+  _leaveLab() {
+    if (state.mode === 'llm') this.setMode('explore');
   }
 
+  /**
+   * Select item `index`: find its true neighbours and light them up.
+   * travel  also fly the camera to it
+   * silent  do not tell the side panel (used when a selection is only restored)
+   */
+  select(index, { travel = false, silent = false } = {}) {
+    if (index < 0 || index >= this.u.count) return;
+    this._leaveLab();
+    state.selected = index;
+    state.neighbours = this.u.neighbours(index);
+    this.searchHits = [];
+    this.planets.setSelection(index, state.neighbours);
+    this.links.set(index, state.neighbours);
+    this._refreshStates();
+    if (!silent) bus.emit('select', index);
+    if (travel) this.travelTo(index);
+  }
+
+  /** Deselect, and also forget the results of the last search. */
   clearSelection() {
     if (state.selected < 0 && !this.searchHits.length) return;
     state.selected = -1;
@@ -230,88 +360,138 @@ export class App {
 
   /** Push selection / fusion / search state into the per-item state attribute and the labels. */
   _refreshStates() {
-    const pairs = [], sel = [];
+    const itemStates = [];           // [[index, STATE.x]] for the star shader
+    const labelled = [];             // [{ i, cls }] for the labels, most important first
     const fusing = state.mode === 'fusion' && this.fusion.active;
     if (fusing) {
-      for (const r of this.fusion.results) { pairs.push([r.i, STATE.NEIGHBOUR]); sel.push({ i: r.i, cls: 'nb' }); }
-      for (const e of [this.fusion.A, this.fusion.B]) { pairs.push([e, STATE.SELECTED]); sel.unshift({ i: e, cls: 'sel' }); }
+      for (const result of this.fusion.results) {
+        itemStates.push([result.i, STATE.NEIGHBOUR]);
+        labelled.push({ i: result.i, cls: 'nb' });
+      }
+      for (const endpoint of [this.fusion.A, this.fusion.B]) {
+        itemStates.push([endpoint, STATE.SELECTED]);
+        labelled.unshift({ i: endpoint, cls: 'sel' });
+      }
     } else if (state.selected >= 0) {
-      for (const n of state.neighbours) { pairs.push([n.i, STATE.NEIGHBOUR]); sel.push({ i: n.i, cls: 'nb' }); }
-      pairs.push([state.selected, STATE.SELECTED]);
-      sel.unshift({ i: state.selected, cls: 'sel' });
+      for (const neighbour of state.neighbours) {
+        itemStates.push([neighbour.i, STATE.NEIGHBOUR]);
+        labelled.push({ i: neighbour.i, cls: 'nb' });
+      }
+      itemStates.push([state.selected, STATE.SELECTED]);
+      labelled.unshift({ i: state.selected, cls: 'sel' });
     } else if (this.searchHits.length) {
-      for (const h of this.searchHits) { pairs.push([h.i, STATE.HIT]); sel.push({ i: h.i, cls: 'nb' }); }
+      for (const hit of this.searchHits) {
+        itemStates.push([hit.i, STATE.HIT]);
+        labelled.push({ i: hit.i, cls: 'nb' });
+      }
     }
-    this.u.setStates(pairs);
-    this.labels.set('sel', sel);
-    this.targets.focus = pairs.length ? 1 : 0;
-    this.labels.showNear = !pairs.length;
+    this.u.setStates(itemStates);
+    this.labels.set('sel', labelled);
+    // when something is highlighted, everything else is dimmed and the "near" labels are hidden
+    const anythingHighlighted = itemStates.length > 0;
+    this.targets.focus = anythingHighlighted ? 1 : 0;
+    this.labels.showNear = !anythingHighlighted;
   }
 
-  travelTo(i, distance) {
-    const p = this.u.position(i);
-    const d = distance ?? (isImageKind(this.u.kind[i]) ? 32 : 40);
+  /** Fly the camera to item `index`. Returns a promise that resolves on arrival. */
+  travelTo(index, distance) {
+    const position = this.u.position(index);
+    // photos are looked at from a little closer than words
+    const usualDistance = isImageKind(this.u.kind[index]) ? IMAGE_VIEW_DISTANCE : TEXT_VIEW_DISTANCE;
     this.rig.autoRotate = false;
-    return this.rig.travelTo(p, d);
+    return this.rig.travelTo(position, distance ?? usualDistance);
   }
 
-  travelToCategory(c) {
+  /** Fly the camera to where the whole of category number `category` is in view. */
+  travelToCategory(category) {
     const { pos, spread } = this.u.centroids();
-    const p = new THREE.Vector3(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
+    const middle = new THREE.Vector3(pos[category * 3], pos[category * 3 + 1], pos[category * 3 + 2]);
     this.rig.autoRotate = false;
-    return this.rig.travelTo(p, Math.max(70, spread[c] * 3.2));
+    return this.rig.travelTo(middle, Math.max(CATEGORY_MIN_DISTANCE, spread[category] * CATEGORY_DISTANCE_FACTOR));
   }
 
-  setCategory(c) {
-    state.category = state.category === c ? -1 : c;
+  /** Legend filter: show only one category. Choosing the same category again shows all. */
+  setCategory(category) {
+    if (state.category === category) state.category = -1;
+    else state.category = category;
     this.shared.uCat.value = state.category;
     bus.emit('category', state.category);
-    if (state.category >= 0) this.travelToCategory(c);
+    if (state.category >= 0) this.travelToCategory(category);
   }
 
   // ----------------------------------------------------------- mode/layout
 
+  /** Switch between 'llm' (the LLM Lab), 'explore', 'fusion', 'layers' and 'lens'. */
   setMode(mode) {
     if (mode === state.mode) return;
-    const prev = state.mode;
+    const previous = state.mode;
     state.mode = mode;
     const u = this.u;
 
-    // leave the previous mode
-    if (prev === 'fusion') {
+    this._leaveMode(previous, mode);
+    // Layers and Lens put the items somewhere else: go back to the chosen layout,
+    // unless the new mode has positions of its own.
+    const hadOwnPositions = previous === 'layers' || previous === 'lens';
+    const keepsOwnPositions = mode === 'layers' || (mode === 'lens' && this.lens);
+    if (hadOwnPositions && !keepsOwnPositions) {
+      u.morphTo(u.layouts[state.layout], MODE_MORPH_SECONDS);
+    }
+    this.labels.showClusters = true;
+
+    this._enterMode(mode);
+    this._refreshStates();
+    if (mode === 'llm') {
+      this.labels.showNear = false;
+      this.labels.showClusters = false;
+    }
+    bus.emit('mode', mode);
+  }
+
+  /** Undo what the previous mode had set up. `next` is the mode we are going to. */
+  _leaveMode(previous, next) {
+    if (previous === 'fusion') {
       this.stopFusionRide();
       this.fusion.group.visible = false;
       this.planets.lightOverride = null;
       if (state.selected >= 0) this.select(state.selected, { silent: true });   // restore its arcs and planets
       else this.planets.setSelection(-1, []);
     }
-    if (prev === 'layers') { this.layerPlaying = false; this.targets.imageFade = 1; }
-    if (prev === 'lens') { this.axis.mesh.visible = false; this.labels.set('tags', []); }
-    if (prev === 'llm') {
+    if (previous === 'layers') {
+      this.layerPlaying = false;
+      this.targets.imageFade = 1;
+    }
+    if (previous === 'lens') {
+      this.axis.mesh.visible = false;
+      this.labels.set('tags', []);
+    }
+    if (previous === 'llm') {
       this.lab.exit();
       this._showUniverse(true);
       this.rig.reset();
-      if (this.introPending && mode === 'explore') this._bigBang();    // first look at the map
+      if (this.introPending && next === 'explore') this._bigBang();    // first look at the map
       this.introPending = false;
     }
-    if ((prev === 'layers' || prev === 'lens') && mode !== 'layers' && !(mode === 'lens' && this.lens)) {
-      u.morphTo(u.layouts[state.layout], 1.6);
-    }
-    this.labels.showClusters = true;
+  }
 
-    // enter the new mode
+  /** Set up the mode we are entering. */
+  _enterMode(mode) {
+    const u = this.u;
     if (mode === 'fusion') {
       this.fusion.group.visible = this.fusion.active;
       if (!this.fusion.active) {
-        const a = state.selected >= 0 ? state.selected : u.find('doctor');
-        const b = u.find('robot') === a ? u.find('human') : u.find('robot');
-        if (a >= 0 && b >= 0) this.setFusion(a, b);
-      } else this._afterFusionChange();
+        // nothing chosen yet: blend the selected concept (or "doctor") with "robot" (or "human")
+        const first = state.selected >= 0 ? state.selected : u.find('doctor');
+        const second = u.find('robot') === first ? u.find('human') : u.find('robot');
+        if (first >= 0 && second >= 0) this.setFusion(first, second);
+      } else {
+        this._afterFusionChange();
+      }
     }
     if (mode === 'layers') {
+      // images have no per-layer positions, so they fade out; start at the last layer
       this.targets.imageFade = 0;
       this.layer = u.meta.nLayers - 1;
-      u.morphTo(u.layerLayouts[this.layer], 1.6);
+      u.morphTo(u.layerLayouts[this.layer], MODE_MORPH_SECONDS);
     }
     if (mode === 'lens' && this.lens) this._showLens();
     if (mode === 'llm') {
@@ -321,40 +501,43 @@ export class App {
       this._showUniverse(false);
       this.lab.enter();
     }
-    this._refreshStates();
-    if (mode === 'llm') { this.labels.showNear = false; this.labels.showClusters = false; }
-    bus.emit('mode', mode);
   }
 
   /** Show or hide everything that belongs to the CLIP universe (the sky stays). */
-  _showUniverse(on) {
-    for (const o of [this.cloud.mesh, this.images.mesh, this.planets.group, this.links.mesh, this.env.nebulae]) o.visible = on;
-    document.getElementById('legend').hidden = !on;
+  _showUniverse(isVisible) {
+    const parts = [this.cloud.mesh, this.images.mesh, this.planets.group, this.links.mesh, this.env.nebulae];
+    for (const part of parts) part.visible = isVisible;
+    document.getElementById('legend').hidden = !isVisible;
   }
 
+  /** Choose the 3D layout: 'umap' or 'pca'. */
   setLayout(name) {
     if (!this.u.layouts[name]) return;
     const changed = state.layout !== name;
     state.layout = name;
     this.u.setTrustLayout(name);
+    // modes that show other positions are left, so that the chosen layout is what is on screen
     if (state.mode === 'layers' || state.mode === 'lens' || state.mode === 'llm') this.setMode('explore');
-    else if (changed) this.u.morphTo(this.u.layouts[name], 2.2);
+    else if (changed) this.u.morphTo(this.u.layouts[name], LAYOUT_MORPH_SECONDS);
     bus.emit('layout', name);
     if (state.selected >= 0) bus.emit('select', state.selected);
   }
 
-  setHonesty(on) {
-    state.honesty = on;
-    this.targets.honesty = on ? 1 : 0;
-    this.env.nebulaTarget = on ? 0.25 : 1;
-    bus.emit('honesty', on);
+  /** Honesty view: colour every star by how well the 3D map keeps its true neighbours. */
+  setHonesty(isOn) {
+    state.honesty = isOn;
+    this.targets.honesty = isOn ? 1 : 0;
+    this.env.nebulaTarget = isOn ? 0.25 : 1;       // the coloured clouds are dimmed so the star colours can be read
+    bus.emit('honesty', isOn);
   }
 
+  /** Switch the camera between orbiting and free flight. */
   toggleFly() {
     this.rig.setMode(this.rig.mode === 'fly' ? 'orbit' : 'fly');
     this.rig.autoRotate = false;
   }
 
+  /** Switch the glow around bright things on or off. */
   toggleBloom() {
     this.bloomOn = !this.bloomOn;
     this.bloom.enabled = this.bloomOn;
@@ -362,57 +545,69 @@ export class App {
 
   // ---------------------------------------------------------------- fusion
 
-  setFusion(a, b, { frame = true } = {}) {
-    if (a < 0 || b < 0 || a === b) return;
-    this.fusion.set(a, b);
+  /** Blend items `first` and `second`. `frame: false` leaves the camera where it is. */
+  setFusion(first, second, { frame = true } = {}) {
+    if (first < 0 || second < 0 || first === second) return;
+    this.fusion.set(first, second);
     this._afterFusionChange();
     if (frame && state.mode === 'fusion' && !this.fusionPlaying) this.frameFusion();
   }
 
   /** Move the camera so the whole path from A to B is in view, seen from the side. */
   frameFusion() {
-    const f = this.fusion;
-    if (!f.active) return;
-    const a = this.u.position(f.A), b = this.u.position(f.B);
-    const mid = f.curve.getPoint(0.5, new THREE.Vector3()).add(a).add(b).multiplyScalar(1 / 3);
-    const chord = b.clone().sub(a);
-    // look at the path from the side the camera is already on, perpendicular to the chord
-    const toCam = this.camera.position.clone().sub(mid);
-    const dir = chord.clone().normalize();
-    toCam.addScaledVector(dir, -toCam.dot(dir));
-    if (toCam.lengthSq() < 1e-4) toCam.set(0, 1, 0);
-    toCam.normalize();
-    const dist = Math.max(70, chord.length() * 1.7);
+    const fusion = this.fusion;
+    if (!fusion.active) return;
+    const positionA = this.u.position(fusion.A);
+    const positionB = this.u.position(fusion.B);
+    // the point to look at: the average of A, B and the middle of the path
+    const lookAt = fusion.curve.getPoint(0.5, new THREE.Vector3()).add(positionA).add(positionB).multiplyScalar(1 / 3);
+    const chord = positionB.clone().sub(positionA);          // the straight line from A to B
+    const chordDirection = chord.clone().normalize();
+
+    // Look at the path from the side the camera is already on, at a right angle to the chord:
+    // take the direction to the camera and remove the part of it that runs along the chord.
+    const toCamera = this.camera.position.clone().sub(lookAt);
+    toCamera.addScaledVector(chordDirection, -toCamera.dot(chordDirection));
+    if (toCamera.lengthSq() < 1e-4) toCamera.set(0, 1, 0);
+    toCamera.normalize();
+    const distance = Math.max(FUSION_MIN_DISTANCE, chord.length() * FUSION_DISTANCE_FACTOR);
+
     // shift the framing down so the path sits in the upper part of the screen, clear of the control bar
-    const up = new THREE.Vector3(0, 1, 0).addScaledVector(toCam, -toCam.y).normalize();
-    mid.addScaledVector(up, -dist * 0.17);
+    // ("up on the screen" is the world's up with the part towards the camera removed)
+    const screenUp = new THREE.Vector3(0, 1, 0).addScaledVector(toCamera, -toCamera.y).normalize();
+    lookAt.addScaledVector(screenUp, -distance * FUSION_FRAME_DROP);
     this.rig.autoRotate = false;
-    return this.rig.travelToPose(mid.clone().addScaledVector(toCam, dist), mid, 1.6);
+    return this.rig.travelToPose(lookAt.clone().addScaledVector(toCamera, distance), lookAt, FUSION_FRAME_SECONDS);
   }
 
-  pickFusionEndpoint(i) {
-    const f = this.fusion;
-    if (this.fusionSlot === 0) this.setFusion(i, f.B === i ? f.A : f.B);
-    else this.setFusion(f.A === i ? f.B : f.A, i);
+  /** In Fusion mode a click on a star replaces one end of the blend: first A, then B, then A again. */
+  pickFusionEndpoint(index) {
+    const fusion = this.fusion;
+    // if the clicked star is already the other end, the two ends swap
+    if (this.fusionSlot === 0) this.setFusion(index, fusion.B === index ? fusion.A : fusion.B);
+    else this.setFusion(fusion.A === index ? fusion.B : fusion.A, index);
     this.fusionSlot = 1 - this.fusionSlot;
   }
 
+  /** Move the blend along the path: 0 = all A, 1 = all B. */
   setFusionAlpha(alpha) {
     this.fusion.setAlpha(clamp01(alpha));
     this._afterFusionChange(true);
   }
 
+  /** After the blend changed: light up what it is closest to and tell the context bar. */
   _afterFusionChange(alphaOnly = false) {
-    const f = this.fusion;
-    if (!f.active || state.mode !== 'fusion') return;
+    const fusion = this.fusion;
+    if (!fusion.active || state.mode !== 'fusion') return;
     this.links.clear();
     this.planets.selected = -1;
-    this.planets.neighbours = f.results;
-    this.planets.lightOverride = f.probe.position;
+    this.planets.neighbours = fusion.results;
+    this.planets.lightOverride = fusion.probe.position;      // the spheres are lit from the probe
     this._refreshStates();
     bus.emit('fusion', { alphaOnly });
   }
 
+  /** Ride the path from A to B with the camera following. */
   playFusion() {
     if (!this.fusion.active) return;
     this.setFusionAlpha(0);
@@ -421,6 +616,7 @@ export class App {
     bus.emit('fusion', { alphaOnly: true });
   }
 
+  /** End the ride and give the camera back. */
   stopFusionRide() {
     if (!this.fusionPlaying) return;
     this.fusionPlaying = false;
@@ -430,14 +626,18 @@ export class App {
 
   // ---------------------------------------------------------------- layers
 
-  setLayer(l) {
-    const u = this.u, top = u.meta.nLayers - 1;
-    this.layer = Math.min(top, Math.max(0, l));
-    const lo = Math.floor(this.layer), hi = Math.min(top, lo + 1);
-    u.setBlend(u.layerLayouts[lo], u.layerLayouts[hi], this.layer - lo);
+  /** Show the words as they are after layer `layer` of the text model. 2.5 means halfway between layers 2 and 3. */
+  setLayer(layer) {
+    const u = this.u;
+    const topLayer = u.meta.nLayers - 1;
+    this.layer = Math.min(topLayer, Math.max(0, layer));
+    const below = Math.floor(this.layer);
+    const above = Math.min(topLayer, below + 1);
+    u.setBlend(u.layerLayouts[below], u.layerLayouts[above], this.layer - below);
     bus.emit('layer', this.layer);
   }
 
+  /** Play through the layers from the first to the last. */
   playLayers() {
     this.setLayer(0);
     this.layerPlaying = true;
@@ -447,66 +647,89 @@ export class App {
 
   /** Vector for a phrase: an existing concept if there is one, otherwise ask the model. */
   async vectorFor(text) {
-    const i = this.u.find(text);
-    return i >= 0 ? this.u.space.vec(i) : this.embed.text(text);
+    const index = this.u.find(text);
+    if (index >= 0) return this.u.space.vec(index);
+    return this.embed.text(text);
   }
 
   /** Semantic Lens: re-sort the universe along the direction from one idea to another. */
   async applyLens(from, to) {
     const u = this.u;
-    const [va, vb] = await Promise.all([this.vectorFor(from), this.vectorFor(to)]);
-    const dir = new Float32Array(u.space.dim);
-    for (let j = 0; j < dir.length; j++) dir[j] = vb[j] - va[j];
-    normalize(dir);
+    const [fromVector, toVector] = await Promise.all([this.vectorFor(from), this.vectorFor(to)]);
+    // the axis: the direction from one idea to the other in 512 dimensions, scaled to length 1
+    const axis = new Float32Array(u.space.dim);
+    for (let j = 0; j < axis.length; j++) axis[j] = toVector[j] - fromVector[j];
+    normalize(axis);
 
-    const n = u.count;
-    const score = Float32Array.from(u.space.sims(dir).subarray(0, n));   // projection onto the axis
-    let mean = 0;
-    for (let i = 0; i < n; i++) mean += score[i];
-    mean /= n;
-    let sd = 0;
-    for (let i = 0; i < n; i++) sd += (score[i] - mean) ** 2;
-    sd = Math.sqrt(sd / n) || 1;
+    // The dot product of an item with the axis says how far along the axis it lies (its projection).
+    const count = u.count;
+    const score = Float32Array.from(u.space.sims(axis).subarray(0, count));
+    this._buildLensLayout(score, count);
 
-    const base = u.layouts.umap;
-    const L = u.layouts.lens ?? new Float32Array(u.capacity * 3);
-    for (let i = 0; i < n; i++) {
-      const z = Math.max(-3.4, Math.min(3.4, (score[i] - mean) / sd));
-      L[i * 3] = z * 52;
-      L[i * 3 + 1] = base[i * 3 + 1] * 0.38;
-      L[i * 3 + 2] = base[i * 3 + 2] * 0.38;
+    // the text concepts furthest towards each end of the axis
+    const ranked = [];
+    for (let i = 0; i < count; i++) {
+      if (!isImageKind(u.kind[i])) ranked.push(i);
     }
-    u.layouts.lens = L;
-    const order = Array.from({ length: n }, (_, i) => i).filter((i) => !isImageKind(u.kind[i])).sort((p, q) => score[q] - score[p]);
-    this.lens = { from, to, high: order.slice(0, 7), low: order.slice(-7).reverse() };
+    ranked.sort((first, second) => score[second] - score[first]);
+    this.lens = { from, to, high: ranked.slice(0, LENS_EXTREMES), low: ranked.slice(-LENS_EXTREMES).reverse() };
     if (state.mode === 'lens') this._showLens();
     bus.emit('lens', this.lens);
     return this.lens;
   }
 
+  /** The lens layout: x = position along the axis, y and z = a flattened copy of the UMAP layout. */
+  _buildLensLayout(score, count) {
+    const u = this.u;
+    // Scores are turned into z-scores, (score - mean) / standard deviation, so that the
+    // picture has the same width whatever the two ideas are.
+    let mean = 0;
+    for (let i = 0; i < count; i++) mean += score[i];
+    mean /= count;
+    let deviation = 0;
+    for (let i = 0; i < count; i++) deviation += (score[i] - mean) ** 2;
+    deviation = Math.sqrt(deviation / count) || 1;
+
+    const umap = u.layouts.umap;
+    const layout = u.layouts.lens ?? new Float32Array(u.capacity * 3);
+    for (let i = 0; i < count; i++) {
+      const z = Math.max(-LENS_MAX_Z, Math.min(LENS_MAX_Z, (score[i] - mean) / deviation));
+      layout[i * 3] = z * LENS_UNITS_PER_Z;
+      layout[i * 3 + 1] = umap[i * 3 + 1] * LENS_FLATTEN;
+      layout[i * 3 + 2] = umap[i * 3 + 2] * LENS_FLATTEN;
+    }
+    u.layouts.lens = layout;
+  }
+
+  /** Move the items into the lens layout and draw the axis with a label at each end. */
   _showLens() {
-    const u = this.u, { from, to } = this.lens;
-    u.morphTo(u.layouts.lens, 2.2);
-    const pts = new Float32Array(17 * 3);
-    for (let s = 0; s <= 16; s++) pts[s * 3] = -185 + 370 * (s / 16);
-    this.axis.write(0, pts, 0.3, new THREE.Color(0x78e5d7), new THREE.Color(0xb4a2ff), 1, 0);
+    const u = this.u;
+    const { from, to } = this.lens;
+    u.morphTo(u.layouts.lens, LAYOUT_MORPH_SECONDS);
+    // the axis: a straight tube along x, given as 17 points
+    const points = new Float32Array((LENS_AXIS_SEGMENTS + 1) * 3);
+    for (let n = 0; n <= LENS_AXIS_SEGMENTS; n++) {
+      points[n * 3] = LENS_AXIS_START + LENS_AXIS_LENGTH * (n / LENS_AXIS_SEGMENTS);
+    }
+    this.axis.write(0, points, 0.3, new THREE.Color(0x78e5d7), new THREE.Color(0xb4a2ff), 1, 0);
     this.axis.commit(1);
     this.axis.material.uniforms.uPulses.value = 12;
     this.axis.mesh.visible = true;
     this.labels.set('tags', [
-      { pos: [-190, 0, 0], text: `◀ ${from}`, cls: 'tag' },
-      { pos: [190, 0, 0], text: `${to} ▶`, cls: 'tag' },
+      { pos: [-LENS_TAG_X, 0, 0], text: `◀ ${from}`, cls: 'tag' },
+      { pos: [LENS_TAG_X, 0, 0], text: `${to} ▶`, cls: 'tag' },
     ]);
     this.labels.showClusters = false;
     this.rig.travelToPose(new THREE.Vector3(0, 55, 275), new THREE.Vector3(0, 0, 0));
   }
 
+  /** Remove the lens: the items go back to the chosen layout. */
   clearLens() {
     this.lens = null;
     this.axis.mesh.visible = false;
     this.labels.set('tags', []);
     this.labels.showClusters = true;
-    this.u.morphTo(this.u.layouts[state.layout], 1.8);
+    this.u.morphTo(this.u.layouts[state.layout], LENS_CLEAR_SECONDS);
     bus.emit('lens', null);
   }
 
@@ -515,36 +738,55 @@ export class App {
   /** Embed any phrase and light up the closest things in the universe. */
   async semanticSearch(query) {
     this._leaveLab();
+    const u = this.u;
     const vec = await this.embed.text(query);
-    const hits = this.u.nearest(vec);
+    const hits = u.nearest(vec);
     state.selected = -1;
     state.neighbours = [];
     this.planets.setSelection(-1, hits);
     this.links.clear();
     this.searchHits = hits;
     this._refreshStates();
-    const { pos } = place(this.u.space, vec, this.u.cur, { skip: (j) => isImageKind(this.u.kind[j]), anchor: 0.25 });
+    // fly to where the phrase would sit if it were on the map: among its nearest text concepts
+    const { pos } = place(u.space, vec, u.cur, { skip: (j) => isImageKind(u.kind[j]), anchor: NEW_ITEM_ANCHOR });
     this.rig.autoRotate = false;
-    this.rig.travelTo(new THREE.Vector3(...pos), 46);
+    this.rig.travelTo(new THREE.Vector3(...pos), SEARCH_VIEW_DISTANCE);
     bus.emit('search', { query, hits, vec });
     return hits;
   }
 
-  /** Add a brand-new concept to the universe. */
+  /** The layouts, besides the standard ones, in which a new item also needs a position. */
+  _extraLayouts() {
+    if (this.u.layouts.lens) return [this.u.layouts.lens];
+    return [];
+  }
+
+  /**
+   * Add a brand-new concept to the universe. Returns its index.
+   * persist   remember it in this browser
+   * announce  show it off: shockwave, select it and fly to it (not when restoring saved items)
+   */
   async addConcept(label, vec, { persist = true, announce = true } = {}) {
     if (announce) this._leaveLab();
     label = label.trim().slice(0, 80);
     const existing = this.u.find(label);
-    if (existing >= 0) { this.select(existing, { travel: true }); return existing; }
+    if (existing >= 0) {
+      this.select(existing, { travel: true });
+      return existing;
+    }
     vec = vec ?? await this.embed.text(label);
-    const i = this.u.add({ label, vec, kind: KIND.USER_TEXT, now: announce ? this.time : -100, extraLayouts: this.u.layouts.lens ? [this.u.layouts.lens] : [] });
+    const index = this.u.add({
+      label, vec, kind: KIND.USER_TEXT,
+      now: announce ? this.time : LONG_AGO,
+      extraLayouts: this._extraLayouts(),
+    });
     if (persist) this._persist({ label, kind: 'text', vec });
     if (announce) {
-      this.env.shockwave(i, this.u.categories[this.u.cats[i]].rgb);
-      this.select(i, { travel: true });
+      this.env.shockwave(index, this.u.categories[this.u.cats[index]].rgb);
+      this.select(index, { travel: true });
     }
-    bus.emit('added', i);
-    return i;
+    bus.emit('added', index);
+    return index;
   }
 
   /** Add an uploaded image. It is embedded locally and never leaves the browser. */
@@ -554,54 +796,65 @@ export class App {
     const vec = await this.embed.image(file);
     const tile = this.images.addUserImage(bitmap);
     const thumb = this.images.userThumb(tile);
+    // the file name without its ending is the label
     const label = (file.name || 'your image').replace(/\.[^.]+$/, '').slice(0, 40) || 'your image';
-    const i = this._insertUserImage({ label, vec, tile, thumb, now: this.time });
+    const index = this._insertUserImage({ label, vec, tile, thumb, now: this.time });
     this._persist({ label, kind: 'image', vec, thumb });
-    this.env.shockwave(i, this.u.categories[this.u.cats[i]].rgb);
-    this.select(i, { travel: true });
-    bus.emit('added', i);
-    return i;
+    this.env.shockwave(index, this.u.categories[this.u.cats[index]].rgb);
+    this.select(index, { travel: true });
+    bus.emit('added', index);
+    return index;
   }
 
-  _insertUserImage({ label, vec, tile, thumb, now = -100 }) {
-    const i = this.u.add({ label, vec, kind: KIND.USER_IMAGE, tile, now, extraLayouts: this.u.layouts.lens ? [this.u.layouts.lens] : [] });
-    this.userThumbs.set(i, thumb);
-    return i;
+  /** Add an image item whose picture is already in the user atlas. */
+  _insertUserImage({ label, vec, tile, thumb, now = LONG_AGO }) {
+    const index = this.u.add({ label, vec, kind: KIND.USER_IMAGE, tile, now, extraLayouts: this._extraLayouts() });
+    this.userThumbs.set(index, thumb);
+    return index;
   }
 
   /** Small image URL for an image item (curated or uploaded), or null for text. */
-  thumb(i) {
-    const k = this.u.kind[i];
-    if (k === KIND.IMAGE) return new URL(`images/${i - this.u.nText}.webp`, DATA_URL).href;
-    if (k === KIND.USER_IMAGE) return this.userThumbs.get(i) ?? null;
+  thumb(index) {
+    const kind = this.u.kind[index];
+    if (kind === KIND.IMAGE) return new URL(`images/${index - this.u.nText}.webp`, DATA_URL).href;
+    if (kind === KIND.USER_IMAGE) return this.userThumbs.get(index) ?? null;
     return null;
   }
 
-  credit(i) {
-    return this.u.kind[i] === KIND.IMAGE ? this.u.credits[i - this.u.nText] : null;
+  /** Author, licence and source of a curated photo, or null for anything else. */
+  credit(index) {
+    if (this.u.kind[index] === KIND.IMAGE) return this.u.credits[index - this.u.nText];
+    return null;
   }
 
   // Additions are kept in localStorage so they survive a reload. This is a
   // convenience only: if storage is unavailable the app works without it.
   _persist(item) {
     this.userItems.push({ ...item, vec: encodeVec(item.vec) });
-    if (this.userItems.length > 48) this.userItems.shift();
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(this.userItems)); } catch { /* storage full or blocked */ }
+    if (this.userItems.length > MAX_SAVED_ITEMS) this.userItems.shift();       // the oldest one is forgotten
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(this.userItems));
+    } catch { /* storage full or blocked */ }
   }
 
+  /** Put back the concepts and images that were saved in this browser. */
   async _restoreUserItems() {
     let saved = [];
-    try { saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]'); } catch { return; }
+    try {
+      saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]');
+    } catch {
+      return;
+    }
     if (!Array.isArray(saved)) return;
     for (const item of saved) {
       try {
         const vec = decodeVec(item.vec);
         if (vec.length !== this.u.space.dim || typeof item.label !== 'string') continue;
         if (item.kind === 'image' && item.thumb) {
-          const img = new Image();
-          img.src = item.thumb;
-          await img.decode();
-          const tile = this.images.addUserImage(img);
+          const picture = new Image();
+          picture.src = item.thumb;
+          await picture.decode();
+          const tile = this.images.addUserImage(picture);
           this._insertUserImage({ label: item.label, vec, tile, thumb: item.thumb });
         } else {
           await this.addConcept(item.label, vec, { persist: false, announce: false });
@@ -611,22 +864,27 @@ export class App {
     }
   }
 
+  /** Forget everything the user added, and start again. */
   clearUserItems() {
-    try { localStorage.removeItem(STORE_KEY); } catch { /* nothing to clear */ }
+    try {
+      localStorage.removeItem(STORE_KEY);
+    } catch { /* nothing to clear */ }
     location.reload();
   }
 }
 
-function encodeVec(v) {
-  const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return btoa(s);
+/** A vector as text, so it can be stored: its bytes written in base64. */
+function encodeVec(vector) {
+  const bytes = new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
+  let binary = '';
+  for (let n = 0; n < bytes.length; n++) binary += String.fromCharCode(bytes[n]);
+  return btoa(binary);
 }
 
-function decodeVec(b64) {
-  const s = atob(b64);
-  const bytes = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+/** The reverse of encodeVec: base64 text back to a vector. */
+function decodeVec(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let n = 0; n < binary.length; n++) bytes[n] = binary.charCodeAt(n);
   return new Float32Array(bytes.buffer);
 }
